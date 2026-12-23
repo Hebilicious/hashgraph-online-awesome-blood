@@ -1,0 +1,503 @@
+{
+  "$schema": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-feed.schema.json",
+  "version": "1.0.0",
+  "name": "awesome-blood",
+  "source": "https://github.com/hashgraph-online/awesome-blood",
+  "total": 35,
+  "categories": [
+    {
+      "id": "official",
+      "title": "Official",
+      "count": 4
+    },
+    {
+      "id": "documentation",
+      "title": "Documentation",
+      "count": 5
+    },
+    {
+      "id": "toolchain",
+      "title": "Compiler & Toolchain",
+      "count": 2
+    },
+    {
+      "id": "packages",
+      "title": "Standard Library & Packages",
+      "count": 3
+    },
+    {
+      "id": "editors",
+      "title": "Editor & IDE",
+      "count": 2
+    },
+    {
+      "id": "cli-tools",
+      "title": "Command-Line Tools",
+      "count": 5
+    },
+    {
+      "id": "examples",
+      "title": "Examples & Demos",
+      "count": 4
+    },
+    {
+      "id": "benchmarks",
+      "title": "Benchmarks & Verification",
+      "count": 3
+    },
+    {
+      "id": "community",
+      "title": "Community",
+      "count": 3
+    },
+    {
+      "id": "media",
+      "title": "Articles & Media",
+      "count": 4
+    }
+  ],
+  "resources": [
+    {
+      "name": "Blood GitHub Repository",
+      "slug": "blood-github-repository",
+      "url": "https://github.com/anomalyco/blood",
+      "description": "Canonical source for the self-hosting compiler, standard library, first-party packages, examples, and command-line tools.",
+      "category": "official",
+      "section": "Official",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Blood Security Policy",
+      "slug": "blood-security-policy",
+      "url": "https://github.com/anomalyco/blood/blob/dev/.github/SECURITY.md",
+      "description": "Official vulnerability-reporting process and candid boundaries for memory safety, cryptography, TLS, and pre-alpha gaps.",
+      "category": "official",
+      "section": "Official",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Blood v0.0.19 Release",
+      "slug": "blood-v0-0-19-release",
+      "url": "https://github.com/anomalyco/blood/releases/tag/v0.0.19",
+      "description": "First public pre-alpha release notes with supported platforms, checksums, provenance caveats, and upgrade notes.",
+      "category": "official",
+      "section": "Official",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Blood Website",
+      "slug": "blood-website",
+      "url": "https://blood-lang.org/",
+      "description": "Official overview with installation, a feature tour, interactive examples, benchmark highlights, and community links.",
+      "category": "official",
+      "section": "Official",
+      "origin": "official",
+      "host": "blood-lang.org"
+    },
+    {
+      "name": "Blood Guides",
+      "slug": "blood-guides",
+      "url": "https://github.com/anomalyco/blood/blob/dev/docs/guide/README.md",
+      "description": "Index of the offline `blood guide` reference cards covering syntax, ownership, effects, packages, testing, UI, performance, FFI, and style.",
+      "category": "documentation",
+      "section": "Documentation",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Build Targets",
+      "slug": "build-targets",
+      "url": "https://github.com/anomalyco/blood/blob/dev/docs/targets.md",
+      "description": "Supported compilation targets, output kinds, platform prerequisites, and experimental target status.",
+      "category": "documentation",
+      "section": "Documentation",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Effects Guide",
+      "slug": "effects-guide",
+      "url": "https://github.com/anomalyco/blood/blob/dev/docs/guide/effects.md",
+      "description": "How `needs`, `fails`, `provide`, services, and layers make side effects explicit and tests deterministic.",
+      "category": "documentation",
+      "section": "Documentation",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Ownership Guide",
+      "slug": "ownership-guide",
+      "url": "https://github.com/anomalyco/blood/blob/dev/docs/guide/ownership.md",
+      "description": "Blood's lifetime-free ownership model, borrowing modes, linear types, views, and cloning rules.",
+      "category": "documentation",
+      "section": "Documentation",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Packages Guide",
+      "slug": "packages-guide",
+      "url": "https://github.com/anomalyco/blood/blob/dev/docs/guide/packages.md",
+      "description": "How manifests, workspaces, dependencies, capabilities, and the first-party package inventory fit together.",
+      "category": "documentation",
+      "section": "Documentation",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Blood Coding-Agent Skill",
+      "slug": "blood-coding-agent-skill",
+      "url": "https://github.com/anomalyco/blood/blob/dev/skills/blood/SKILL.md",
+      "description": "Official agent instructions and checked examples for writing, testing, and shipping Blood code.",
+      "category": "toolchain",
+      "section": "Compiler & Toolchain",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Compiler Source",
+      "slug": "compiler-source",
+      "url": "https://github.com/anomalyco/blood/blob/dev/compiler/README.md",
+      "description": "Self-hosting Blood compiler implementation with a pipeline map covering parsing, checking, ownership, code generation, linking, diagnostics, linting, and LSP.",
+      "category": "toolchain",
+      "section": "Compiler & Toolchain",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "First-Party Packages",
+      "slug": "first-party-packages",
+      "url": "https://github.com/anomalyco/blood/blob/dev/pkg/README.md",
+      "description": "Inventory of official packages for UI, databases, networking, data formats, compression, media, math, testing, and systems integration.",
+      "category": "packages",
+      "section": "Standard Library & Packages",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Standard Library",
+      "slug": "standard-library",
+      "url": "https://github.com/anomalyco/blood/blob/dev/std/README.md",
+      "description": "Core standard library source and layout for collections, text, math, compression, host services, concurrency, runtime, and testing.",
+      "category": "packages",
+      "section": "Standard Library & Packages",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "UI Package",
+      "slug": "ui-package",
+      "url": "https://github.com/anomalyco/blood/blob/dev/pkg/ui/README.md",
+      "description": "Native GPU UI library with layout, text, controls, accessibility, animation, desktop, mobile, and browser hosts.",
+      "category": "packages",
+      "section": "Standard Library & Packages",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Editor Support",
+      "slug": "editor-support",
+      "url": "https://github.com/anomalyco/blood/blob/dev/editors/README.md",
+      "description": "Official index of Blood syntax grammars and editor integrations for TextMate-compatible editors, Zed, Neovim, and Tree-sitter.",
+      "category": "editors",
+      "section": "Editor & IDE",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Tree-sitter Grammar Mirror",
+      "slug": "tree-sitter-grammar-mirror",
+      "url": "https://github.com/anomalyco/tree-sitter-blood",
+      "description": "Generated parser mirror used by editor integrations that need a directly compilable Tree-sitter grammar.",
+      "category": "editors",
+      "section": "Editor & IDE",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "tree-sitter-blood"
+      }
+    },
+    {
+      "name": "bawk",
+      "slug": "bawk",
+      "url": "https://blood-lang.org/bawk",
+      "description": "POSIX awk-compatible implementation with official parity results, installers, checksums, and documented limits.",
+      "category": "cli-tools",
+      "section": "Command-Line Tools",
+      "origin": "official",
+      "host": "blood-lang.org"
+    },
+    {
+      "name": "bdu",
+      "slug": "bdu",
+      "url": "https://blood-lang.org/bdu",
+      "description": "Disk-usage analyzer with installers, checksums, benchmark claims, and platform-support notes.",
+      "category": "cli-tools",
+      "section": "Command-Line Tools",
+      "origin": "official",
+      "host": "blood-lang.org"
+    },
+    {
+      "name": "bfd",
+      "slug": "bfd",
+      "url": "https://blood-lang.org/bfd",
+      "description": "fd-compatible file finder with official parity checks, installers, checksums, and documented limits.",
+      "category": "cli-tools",
+      "section": "Command-Line Tools",
+      "origin": "official",
+      "host": "blood-lang.org"
+    },
+    {
+      "name": "bgrep",
+      "slug": "bgrep",
+      "url": "https://blood-lang.org/bgrep",
+      "description": "ripgrep-compatible code searcher with official parity checks, installers, checksums, and documented limits.",
+      "category": "cli-tools",
+      "section": "Command-Line Tools",
+      "origin": "official",
+      "host": "blood-lang.org"
+    },
+    {
+      "name": "bjq",
+      "slug": "bjq",
+      "url": "https://blood-lang.org/bjq",
+      "description": "Streaming jq-compatible JSON processor with official parity checks, installers, checksums, and documented limits.",
+      "category": "cli-tools",
+      "section": "Command-Line Tools",
+      "origin": "official",
+      "host": "blood-lang.org"
+    },
+    {
+      "name": "EasyRacer Examples",
+      "slug": "easyracer-examples",
+      "url": "https://github.com/anomalyco/blood/tree/dev/examples/easyracer",
+      "description": "Fifteen structured-concurrency scenarios implemented with Blood tasks, cancellation, and HTTP.",
+      "category": "examples",
+      "section": "Examples & Demos",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Everyday API Benchmark Apps",
+      "slug": "everyday-api-benchmark-apps",
+      "url": "https://github.com/anomalyco/blood/blob/dev/bench/everyday/README.md",
+      "description": "Three offline-tested applications demonstrating ETL, a Todo backend, and webhook ingress with SQLite and HTTP.",
+      "category": "examples",
+      "section": "Examples & Demos",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Examples Index",
+      "slug": "examples-index",
+      "url": "https://github.com/anomalyco/blood/blob/dev/examples/README.md",
+      "description": "Curated index of starter programs, standalone examples, and benchmark applications with build instructions.",
+      "category": "examples",
+      "section": "Examples & Demos",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Starter Examples",
+      "slug": "starter-examples",
+      "url": "https://github.com/anomalyco/blood/tree/dev/skills/blood/examples",
+      "description": "Checked small programs covering output, CLI parsing, I/O, maps, sorting, typed failures, derives, structs, and generics.",
+      "category": "examples",
+      "section": "Examples & Demos",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Blood Benchmarks",
+      "slug": "blood-benchmarks",
+      "url": "https://github.com/anomalyco/blood-benchmarks",
+      "description": "Standalone reproducible benchmark repository comparing Blood with Rust, C, C++, Go, Zig, and Rattle, including losses and noise disclosures.",
+      "category": "benchmarks",
+      "section": "Benchmarks & Verification",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood-benchmarks"
+      }
+    },
+    {
+      "name": "Verification Library",
+      "slug": "verification-library",
+      "url": "https://github.com/anomalyco/blood/blob/dev/pkg/verify/README.md",
+      "description": "Pure Blood property-based, differential, simulation, model-checking, conformance, refinement, liveness, and concurrency exploration engines.",
+      "category": "benchmarks",
+      "section": "Benchmarks & Verification",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "WebAssembly Benchmarks",
+      "slug": "webassembly-benchmarks",
+      "url": "https://github.com/anomalyco/blood/blob/dev/bench/wasm/README.md",
+      "description": "Six-workload Blood-versus-Rust freestanding wasm comparison with parity checks, anti-cheat gates, and size accounting.",
+      "category": "benchmarks",
+      "section": "Benchmarks & Verification",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "GitHub Issues",
+      "slug": "github-issues",
+      "url": "https://github.com/anomalyco/blood/issues",
+      "description": "Official issue tracker for bug reports and ideas; upstream currently does not accept outside pull requests.",
+      "category": "community",
+      "section": "Community",
+      "origin": "official",
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
+    },
+    {
+      "name": "Hacker News Launch Discussion",
+      "slug": "hacker-news-launch-discussion",
+      "url": "https://news.ycombinator.com/item?id=51013015",
+      "description": "Public community discussion of the first public pre-alpha release, including questions and criticism.",
+      "category": "community",
+      "section": "Community",
+      "origin": "community",
+      "host": "news.ycombinator.com"
+    },
+    {
+      "name": "Official Discord",
+      "slug": "official-discord",
+      "url": "https://discord.gg/blood-lang",
+      "description": "Official Discord invite linked from the Blood website for community discussion.",
+      "category": "community",
+      "section": "Community",
+      "origin": "official",
+      "host": "discord.gg"
+    },
+    {
+      "name": "Ratcast Interview",
+      "slug": "ratcast-interview",
+      "url": "https://ratcast.fm/episodes/kit-langton",
+      "description": "Kit Langton discusses Blood's design, agent-assisted development workflow, and content-addressed compiler ideas.",
+      "category": "media",
+      "section": "Articles & Media",
+      "origin": "community",
+      "host": "ratcast.fm"
+    },
+    {
+      "name": "Sulat Hands-On Report",
+      "slug": "sulat-hands-on-report",
+      "url": "https://news.sulat.com/2026/12/11/blood-language/",
+      "description": "Independent hands-on report covering bgrep behavior, output parity, and early tool performance.",
+      "category": "media",
+      "section": "Articles & Media",
+      "origin": "community",
+      "host": "news.sulat.com"
+    },
+    {
+      "name": "TechMeasured Blood 0.0.19 Overview",
+      "slug": "techmeasured-blood-0-0-19-overview",
+      "url": "https://techmeasured.com/repos/anomaly-blood-language-0-0-19-compiler-source-pre-alpha-what-it-does-limits",
+      "description": "Independent sourced overview of the first public pre-alpha release, performance claims, provenance caveats, and stated limits.",
+      "category": "media",
+      "section": "Articles & Media",
+      "origin": "community",
+      "host": "techmeasured.com"
+    },
+    {
+      "name": "Ziverge Agentic Languages Analysis",
+      "slug": "ziverge-agentic-languages-analysis",
+      "url": "https://ziverge.com/blog/does-your-coding-agent-need-its-own-programming-language/",
+      "description": "Independent analysis of Blood and other agent-oriented languages, written before the compiler source release and useful for design context rather than current API details.",
+      "category": "media",
+      "section": "Articles & Media",
+      "origin": "community",
+      "host": "ziverge.com"
+    }
+  ]
+}

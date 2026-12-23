@@ -1,0 +1,88 @@
+name: Catalog Quality
+
+on:
+  pull_request:
+    paths:
+      - "README.md"
+      - "blood.json"
+      - "schema/blood-resource-feed.schema.json"
+      - "CONTRIBUTING.md"
+      - "scripts/**"
+      - "tests/**"
+      - "requirements-dev.txt"
+      - ".python-version"
+      - ".github/workflows/catalog-quality.yml"
+      - ".github/pull_request_template.md"
+  push:
+    branches: [main]
+    paths:
+      - "README.md"
+      - "blood.json"
+      - "schema/blood-resource-feed.schema.json"
+      - "CONTRIBUTING.md"
+      - "scripts/**"
+      - "tests/**"
+      - "requirements-dev.txt"
+      - ".python-version"
+      - ".github/workflows/catalog-quality.yml"
+      - ".github/pull_request_template.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# This ordinary pull_request workflow may execute scripts from the proposed ref,
+# so it receives only a read-only token and no repository secret material. It is a fast feedback job;
+# the trusted Blood Contribution Gate independently validates pull-request heads
+# with default-branch automation and is the publication/security boundary.
+
+jobs:
+  quality:
+    name: Offline catalog checks
+    # Python 3.12.10 does not have builds for every newest runner image; keep the pinned runtime supported.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Install pinned development dependency
+        # --only-binary avoids executing a source-distribution build hook for a pure validation dependency.
+        run: |
+          python3 -m pip install --disable-pip-version-check --no-input --only-binary=:all: -r requirements-dev.txt
+
+      - name: Run offline unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Validate catalog structure, ordering, and generated index
+        run: |
+          python3 scripts/check-alphabetical.py README.md
+          python3 scripts/validate-catalog.py README.md
+          python3 scripts/generate_blood_json.py --check
+
+      - name: Validate changed catalog entries
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF_NAME: ${{ github.base_ref }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          REPORT_FILE: ${{ runner.temp }}/contribution-validation.json
+        run: |
+          base_ref=""
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            base_ref="origin/$BASE_REF_NAME"
+          elif [[ -n "$EVENT_BEFORE" && "$EVENT_BEFORE" != "0000000000000000000000000000000000000000" ]]; then
+            base_ref="$EVENT_BEFORE"
+          fi
+
+          if [[ -n "$base_ref" ]]; then
+            python3 scripts/validate-contribution.py --base-ref "$base_ref" --output-json "$REPORT_FILE"
+          else
+            python3 scripts/validate-contribution.py --output-json "$REPORT_FILE"
+          fi
