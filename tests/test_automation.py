@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -170,6 +172,61 @@ class RequireRepoStarTests(unittest.TestCase):
         with patch.object(star, "paginate_list", return_value=values):
             logins = star.repository_stargazers("owner/repo", "token")
         self.assertEqual(logins, frozenset({"octocat", "seconduser"}))
+
+    def test_user_starred_repository_matches_case_insensitively(self) -> None:
+        with patch.object(star, "paginate_list", return_value=[{"full_name": "Owner/Repo"}]) as paginate:
+            self.assertTrue(star.user_starred_repository("owner/repo", "OctoCat", "token"))
+        path = paginate.call_args.args[0]
+        self.assertIn("/users/OctoCat/starred?", path)
+        self.assertIn("sort=created", path)
+        self.assertIn("direction=desc", path)
+
+    def test_star_resolver_uses_repository_list_before_user_fallback(self) -> None:
+        resolver = star.StarResolver("owner/repo", "token")
+        with (
+            patch.object(star, "repository_stargazers", return_value=frozenset({"octocat"})),
+            patch.object(star, "user_starred_repository", side_effect=AssertionError("fallback must not be used")),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertTrue(resolver.author_starred("OctoCat"))
+            self.assertFalse(resolver.author_starred("other-user"))
+
+    def test_star_resolver_falls_back_when_repository_list_is_restricted(self) -> None:
+        resolver = star.StarResolver("owner/repo", "token")
+        with (
+            patch.object(star, "repository_stargazers", side_effect=github_rest.GitHubApiError("denied", 403)),
+            patch.object(star, "user_starred_repository", return_value=True) as user_lookup,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertTrue(resolver.author_starred("OctoCat"))
+        user_lookup.assert_called_once_with("owner/repo", "OctoCat", "token")
+
+    def test_bot_only_pull_request_does_not_require_stargazer_listing(self) -> None:
+        pull = github_rest.PullRequest(
+            number=2,
+            title="Bump dependency",
+            author_login="dependabot[bot]",
+            head_sha="a" * 40,
+            base_sha="b" * 40,
+            head_repository="owner/repo",
+            author_is_bot=True,
+        )
+        env = {"GITHUB_TOKEN": "token"}
+        with (
+            patch.object(star, "list_open_pull_requests", return_value=[pull]),
+            patch.object(star, "current_status", return_value=None),
+            patch.object(star, "repository_stargazers", side_effect=AssertionError("stargazer list must be lazy")),
+            patch.dict(os.environ, env, clear=False),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            result = star.main([
+                "--repository",
+                "owner/repo",
+                "--run-url",
+                "https://github.com/owner/repo/actions/runs/1",
+                "--dry-run",
+            ])
+        self.assertEqual(result, 0)
 
     def test_head_recheck_api_error_fails_closed(self) -> None:
         with patch.object(star, "github_api", side_effect=github_rest.GitHubApiError("temporary")):

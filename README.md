@@ -29,7 +29,7 @@ This catalog covers only Anomaly's Blood at [`anomalyco/blood`](https://github.c
 
 The ecosystem is new, so this list intentionally starts small and authoritative. Entries favor canonical documentation, verified public project resources, and clearly labeled independent coverage over exhaustive deep links or speculative ecosystem padding.
 
-The README is the human-readable source catalog. `blood.json` is the generated machine-readable index for registry and automation consumers.
+The README is the human-readable source catalog. `blood.json` is the generated machine-readable index for registry and automation consumers. Resource authors can also publish reusable metadata in their own repositories with the [`blood-resource.json` manifest specification](docs/resource-manifest.md).
 
 ## Contents
 
@@ -116,7 +116,7 @@ Independent articles are context, not canonical documentation. Prefer the offici
 
 ## Contributing
 
-Contributions are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request. In short: add one authoritative resource per line, use HTTPS canonical links, keep descriptions concise, preserve alphabetical order, and validate your change offline.
+Contributions are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request. In short: add one authoritative resource per line, use HTTPS canonical links, keep descriptions concise, preserve alphabetical order, and validate your change offline. Authors with a public `blood-resource.json` manifest can link it in the pull request as additional machine-readable metadata.
 
 Every pull request author must star this repository before merge. The trusted automation publishes both the catalog contribution gate and the repository star requirement on the pull request head without executing pull-request code.
 

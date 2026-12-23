@@ -115,7 +115,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_sensitive_permissions_are_job_scoped(self) -> None:
         for name in ("contribution-gate.yml", "require-repo-star.yml"):
-            document, _text = self.docs[name]
+            document, text = self.docs[name]
             jobs = document.get("jobs", {})
             self.assertIsInstance(jobs, dict)
             for job_name, job in jobs.items():
@@ -125,7 +125,18 @@ class WorkflowTests(unittest.TestCase):
                     self.assertIsInstance(permissions, dict)
                     if "statuses" in permissions:
                         self.assertEqual(permissions["statuses"], "write")
-                    self.assertNotIn("contents: write", permissions.values())
+                    if name == "require-repo-star.yml":
+                        self.assertEqual(permissions.get("contents"), "write")
+                        self.assertIn("stargazers API", text)
+                    else:
+                        self.assertNotEqual(permissions.get("contents"), "write")
+
+    def test_catalog_quality_exercises_resource_manifest_spec(self) -> None:
+        _document, text = self.docs["catalog-quality.yml"]
+        self.assertIn("schema/**", text)
+        self.assertIn("docs/**", text)
+        self.assertIn("examples/**", text)
+        self.assertIn("scripts/validate-resource-manifest.py examples/blood-resource.example.json", text)
 
     def test_validation_report_schema_is_cross_checked(self) -> None:
         validator = (ROOT / "scripts" / "validate-open-prs.py").read_text(encoding="utf-8")

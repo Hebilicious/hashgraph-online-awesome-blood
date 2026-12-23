@@ -27,7 +27,7 @@ CATALOG_SECTIONS: tuple[str, ...] = (
 
 ENTRY_RE = re.compile(r"^- \[([^\]\n]+)\]\((https://[^\s()]+)\) - ([^\n]+)$")
 H2_RE = re.compile(r"^##\s+(.+?)\s*$")
-CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0080-\u009f]")
 TRACKING_QUERY_PREFIXES = ("utm_",)
 TRACKING_QUERY_KEYS = {"fbclid", "gclid", "mc_cid", "mc_eid", "ref_src"}
 URL_SHORTENERS = {

@@ -5,9 +5,11 @@ name: Require Repository Star
 # context in sync with STATUS_CONTEXT in scripts/require-repo-star.py.
 #
 # SECURITY BOUNDARY: pull_request_target gives this workflow access to a token
-# that can write commit statuses in the base repository. The workflow checks out
-# only default-branch automation. It reads pull-request metadata and public star
-# state through the GitHub API and never checks out or executes fork code.
+# that can write repository contents and commit statuses. GitHub requires
+# contents write permission for installation-token access to the stargazers API.
+# The workflow checks out only default-branch automation. It reads pull-request
+# metadata and public star state through the GitHub API and never checks out or
+# executes fork code.
 
 on:
   pull_request_target:
@@ -43,7 +45,7 @@ jobs:
     name: Publish repository star gate
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
+      contents: write
       pull-requests: read
       statuses: write
     steps:
