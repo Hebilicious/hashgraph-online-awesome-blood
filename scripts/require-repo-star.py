@@ -62,6 +62,45 @@ def repository_stargazers(repository: str, token: str) -> frozenset[str]:
     return frozenset(stargazers)
 
 
+def user_starred_repository(repository: str, author_login: str, token: str) -> bool:
+    """Check the author's public starred-repository list as a fallback."""
+
+    target = repository.lower()
+    path = f"/users/{quote(author_login, safe='')}/starred?{urlencode({'sort': 'created', 'direction': 'desc'})}"
+    for item in paginate_list(path, token, max_pages=MAX_STAR_PAGES):
+        full_name = item.get("full_name") if isinstance(item, dict) else None
+        if isinstance(full_name, str) and full_name.lower() == target:
+            return True
+    return False
+
+
+class StarResolver:
+    """Resolve author star state lazily once per run."""
+
+    def __init__(self, repository: str, token: str):
+        self.repository = repository
+        self.token = token
+        self._stargazers: frozenset[str] | None = None
+        self._repository_listing_failed = False
+        self._user_cache: dict[str, bool] = {}
+
+    def author_starred(self, author_login: str) -> bool:
+        normalized = author_login.lower()
+        if not self._repository_listing_failed:
+            try:
+                if self._stargazers is None:
+                    self._stargazers = repository_stargazers(self.repository, self.token)
+                    print(f"Loaded {len(self._stargazers)} visible repository stargazer entries")
+                return normalized in self._stargazers
+            except GitHubApiError as error:
+                print(f"Repository stargazer list unavailable; trying public per-user starred lists: {error}")
+                self._repository_listing_failed = True
+
+        if normalized not in self._user_cache:
+            self._user_cache[normalized] = user_starred_repository(self.repository, author_login, self.token)
+        return self._user_cache[normalized]
+
+
 def current_status(repository: str, head_sha: str, token: str) -> str | None:
     query = urlencode({"per_page": 100})
     payload = github_api(repository_path(repository, f"/commits/{quote(head_sha, safe='')}/statuses?{query}"), token)
@@ -163,15 +202,15 @@ def main(argv: list[str] | None = None) -> int:
         if not pulls:
             print("No matching open pull requests found.")
             return 0
-        stargazers = repository_stargazers(repository, token)
     except (GitHubApiError, RuntimeError) as error:
-        print(f"ERROR: could not resolve pull requests or stargazers: {error}", file=sys.stderr)
+        print(f"ERROR: could not resolve pull requests: {error}", file=sys.stderr)
         return 1
 
+    resolver = StarResolver(repository, token)
     errors = 0
     for pull in pulls:
         try:
-            starred = pull.is_automation_author() or pull.author_login.lower() in stargazers
+            starred = pull.is_automation_author() or resolver.author_starred(pull.author_login)
             publish_star_check(repository, pull, starred, args.run_url, token, dry_run=args.dry_run)
         except (GitHubApiError, RuntimeError) as error:
             errors += 1

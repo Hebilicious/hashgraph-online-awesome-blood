@@ -1,0 +1,55 @@
+{
+  "$schema": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.0.0.schema.json",
+  "specVersion": "1.0.0",
+  "name": "blood-csv",
+  "version": "0.2.0",
+  "kind": "package",
+  "summary": "CSV parsing and encoding utilities for Blood applications.",
+  "url": "https://github.com/example/blood-csv",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/example/blood-csv"
+  },
+  "homepage": "https://example.com/blood-csv",
+  "documentation": "https://example.com/blood-csv/docs",
+  "license": "MIT OR Apache-2.0",
+  "blood": {
+    "testedVersions": ["0.0.20"],
+    "notes": "Tested against the public pre-alpha compiler; exact-version compatibility is not guaranteed before Blood 1.0."
+  },
+  "platforms": ["linux", "macos", "windows", "wasm"],
+  "maturity": "experimental",
+  "topics": ["csv", "data", "parser"],
+  "maintainers": [
+    {
+      "github": "example",
+      "name": "Example Maintainer"
+    }
+  ],
+  "usage": {
+    "summary": "Add the package to a Blood workspace, then import its CSV reader or writer from the package API documented by the author.",
+    "commands": [
+      {
+        "label": "Add dependency",
+        "command": "blood pkg add blood-csv"
+      }
+    ]
+  },
+  "safety": {
+    "notes": [
+      "Blood and this package are pre-alpha; review upstream security boundaries before experimental use."
+    ]
+  },
+  "links": [
+    {
+      "label": "Documentation",
+      "url": "https://example.com/blood-csv/docs",
+      "kind": "documentation"
+    },
+    {
+      "label": "Source",
+      "url": "https://github.com/example/blood-csv",
+      "kind": "source"
+    }
+  ]
+}

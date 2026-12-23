@@ -76,11 +76,18 @@ Avoid:
 - paid-placement language, sponsorship implications, or ranking claims;
 - installer commands pasted into this repository's documentation. Link to upstream instructions instead of re-hosting executable installation steps.
 
+## Optional resource manifests
+
+Authors can publish reusable machine-readable metadata in their own resource repository as `blood-resource.json`. The format is defined by the [Blood Resource Manifest Specification](docs/resource-manifest.md), validated by `scripts/validate-resource-manifest.py`, and demonstrated in `examples/blood-resource.example.json`.
+
+A manifest is optional supporting metadata. `README.md` remains the reviewed source catalog, and a manifest does not bypass the quality bar or maintainer review. When a resource has one, include its canonical manifest URL in the pull request body. Maintainers use manifests as descriptive author input only; they do not execute commands from them or treat author-declared maturity, compatibility, or safety fields as verification.
+
 ## Pull request requirements
 
 Include in the pull request body:
 
 - the resource URL;
+- the canonical `blood-resource.json` URL when the resource has one;
 - the section where it belongs;
 - why the resource is authoritative, substantive, or otherwise useful;
 - how you verified that it concerns Anomaly's Blood and is publicly accessible.
@@ -105,6 +112,7 @@ python3 scripts/check-alphabetical.py README.md
 python3 scripts/validate-catalog.py README.md
 python3 scripts/validate-contribution.py --base-ref origin/main
 python3 scripts/generate_blood_json.py --check
+python3 scripts/validate-resource-manifest.py examples/blood-resource.example.json
 ```
 
 The checks are offline. `validate-contribution.py` reads the base README through local git objects and does not use the network. In a fresh clone, fetch the base branch first if your local clone does not already have it.

@@ -6,6 +6,8 @@
 
 Resource URL:
 
+Canonical `blood-resource.json` URL, if the resource has one:
+
 Section and proposed description:
 
 Why this resource is authoritative, substantive, or otherwise useful:

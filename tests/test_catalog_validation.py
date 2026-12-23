@@ -123,6 +123,17 @@ class CatalogValidationTests(unittest.TestCase):
         self.assertTrue(any("single sentence" in message for message in messages))
         self.assertTrue(any("end with a period" in message for message in messages))
 
+    def test_c1_control_characters_are_rejected_in_entry_text(self) -> None:
+        catalog_entry = catalog_lib.CatalogEntry(
+            section="Official",
+            line_number=1,
+            name="Control Description",
+            url="https://github.com/example/control",
+            description="A useful verified description with a \u0085 control.",
+        )
+        issues = catalog_lib.validate_entry(catalog_entry)
+        self.assertTrue(any("control characters" in issue.message for issue in issues))
+
     def test_alphabetical_order_detection(self) -> None:
         rows = [entry("Alpha"), entry("beta"), entry("Gamma")]
         entries, issues = catalog_lib.validate_catalog_text(readme_with({"Official": rows}))

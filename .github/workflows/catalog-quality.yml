@@ -5,7 +5,9 @@ on:
     paths:
       - "README.md"
       - "blood.json"
-      - "schema/blood-resource-feed.schema.json"
+      - "schema/**"
+      - "docs/**"
+      - "examples/**"
       - "CONTRIBUTING.md"
       - "scripts/**"
       - "tests/**"
@@ -18,7 +20,9 @@ on:
     paths:
       - "README.md"
       - "blood.json"
-      - "schema/blood-resource-feed.schema.json"
+      - "schema/**"
+      - "docs/**"
+      - "examples/**"
       - "CONTRIBUTING.md"
       - "scripts/**"
       - "tests/**"
@@ -53,8 +57,8 @@ jobs:
         with:
           python-version-file: .python-version
 
-      - name: Install pinned development dependency
-        # --only-binary avoids executing a source-distribution build hook for a pure validation dependency.
+      - name: Install pinned development dependencies
+        # --only-binary avoids executing source-distribution build hooks for pure validation dependencies.
         run: |
           python3 -m pip install --disable-pip-version-check --no-input --only-binary=:all: -r requirements-dev.txt
 
@@ -66,6 +70,9 @@ jobs:
           python3 scripts/check-alphabetical.py README.md
           python3 scripts/validate-catalog.py README.md
           python3 scripts/generate_blood_json.py --check
+
+      - name: Validate resource manifest example
+        run: python3 scripts/validate-resource-manifest.py examples/blood-resource.example.json
 
       - name: Validate changed catalog entries
         env:
