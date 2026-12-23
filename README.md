@@ -51,7 +51,7 @@ The README is the human-readable source catalog. `blood.json` is the generated m
 
 - [Blood GitHub Repository](https://github.com/anomalyco/blood) - Canonical source for the self-hosting compiler, standard library, first-party packages, examples, and command-line tools.
 - [Blood Security Policy](https://github.com/anomalyco/blood/blob/dev/.github/SECURITY.md) - Official vulnerability-reporting process and candid boundaries for memory safety, cryptography, TLS, and pre-alpha gaps.
-- [Blood v0.0.19 Release](https://github.com/anomalyco/blood/releases/tag/v0.0.19) - First public pre-alpha release notes with supported platforms, checksums, provenance caveats, and upgrade notes.
+- [Blood v0.0.20 Release](https://github.com/anomalyco/blood/releases/tag/v0.0.20) - Latest pre-alpha patch release notes with supported platforms, checksums, cryptography caveats, and upgrade notes.
 - [Blood Website](https://blood-lang.org/) - Official overview with installation, a feature tour, interactive examples, benchmark highlights, and community links.
 
 ## Documentation

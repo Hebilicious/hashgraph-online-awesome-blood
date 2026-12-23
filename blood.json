@@ -86,10 +86,10 @@
       }
     },
     {
-      "name": "Blood v0.0.19 Release",
-      "slug": "blood-v0-0-19-release",
-      "url": "https://github.com/anomalyco/blood/releases/tag/v0.0.19",
-      "description": "First public pre-alpha release notes with supported platforms, checksums, provenance caveats, and upgrade notes.",
+      "name": "Blood v0.0.20 Release",
+      "slug": "blood-v0-0-20-release",
+      "url": "https://github.com/anomalyco/blood/releases/tag/v0.0.20",
+      "description": "Latest pre-alpha patch release notes with supported platforms, checksums, cryptography caveats, and upgrade notes.",
       "category": "official",
       "section": "Official",
       "origin": "official",
