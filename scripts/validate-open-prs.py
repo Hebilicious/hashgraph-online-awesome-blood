@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 try:
@@ -28,9 +29,12 @@ except ModuleNotFoundError:  # pragma: no cover - direct execution from outside 
 
 MAX_FAILURES_PER_PR = 30
 MAX_FAILURE_LENGTH = 500
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def bounded_failure(text: str) -> str:
+    text = CONTROL_RE.sub(" ", text)
+    text = text.replace("<", "‹").replace(">", "›").replace("`", "'")
     return " ".join(text.split())[:MAX_FAILURE_LENGTH]
 
 

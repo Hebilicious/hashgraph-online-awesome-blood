@@ -76,11 +76,7 @@ def current_status(repository: str, head_sha: str, token: str) -> str | None:
 
 
 def pull_request_still_current(repository: str, number: int, head_sha: str, token: str) -> bool:
-    try:
-        current = parse_pull_request(github_api(repository_path(repository, f"/pulls/{number}"), token))
-    except GitHubApiError as error:
-        print(f"Could not re-check PR #{number}; publishing anyway: {error}", file=sys.stderr)
-        return True
+    current = parse_pull_request(github_api(repository_path(repository, f"/pulls/{number}"), token))
     if current is None:
         print(f"Skipped PR #{number}: closed before the star gate was published")
         return False

@@ -31,16 +31,15 @@
         "additionalProperties": false,
         "required": ["name", "slug", "url", "description", "category", "section", "origin", "host"],
         "properties": {
-          "name": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 2, "maxLength": 100 },
           "slug": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
           "url": { "type": "string", "format": "uri" },
-          "description": { "type": "string", "minLength": 20, "maxLength": 240 },
+          "description": { "type": "string", "minLength": 20, "maxLength": 280 },
           "category": {
             "type": "string",
             "enum": ["official", "documentation", "toolchain", "packages", "editors", "cli-tools", "examples", "benchmarks", "community", "media"]
           },
           "section": { "type": "string" },
-          "subsection": { "type": "string" },
           "origin": { "type": "string", "enum": ["official", "community"] },
           "host": { "type": "string" },
           "github": {

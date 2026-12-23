@@ -67,7 +67,7 @@ def probe_url(url: str) -> tuple[str, int | None, str, str]:
             return "failure", code, final_url, f"HTTP {code}"
         except HTTPError as error:
             code = int(error.code)
-            if method == "HEAD" and code in {400, 403, 405, 501}:
+            if method == "HEAD":
                 continue
             if code in {401, 403, 429}:
                 return "warning", code, url, f"HTTP {code}; may be bot protection or rate limiting"

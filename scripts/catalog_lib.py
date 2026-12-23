@@ -231,7 +231,10 @@ def validate_url(url: str) -> list[str]:
 
     path = parts.path.rstrip("/")
     lowered_path = path.lower()
-    if host == "github.com":
+    github_rule_host = "github.com" if host in {"github.com", "www.github.com"} else host
+    if host in {"www.github.com", "gist.github.com", "raw.githubusercontent.com", "codeload.github.com", "objects.githubusercontent.com"}:
+        errors.append("use the canonical github.com resource page rather than a GitHub mirror, gist, raw, or download host")
+    if github_rule_host == "github.com":
         components = [component for component in lowered_path.split("/") if component]
         if len(components) >= 2 and components[:2] == ["jkindrix", "blood"]:
             errors.append("jkindrix/blood is an unrelated project and is outside this catalog's scope")

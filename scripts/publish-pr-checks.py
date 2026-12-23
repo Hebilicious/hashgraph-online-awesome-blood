@@ -121,6 +121,51 @@ def load_results(path: Path) -> list[dict[str, object]]:
     return [valid_result(item) for item in results]
 
 
+def fallback_results_from_event() -> list[dict[str, object]] | None:
+    """Build a fail-closed single-PR report from trusted GitHub event metadata.
+
+    This path is only for a missing or unreadable validation artifact. It uses no
+    contributor-controlled text beyond strictly validated GitHub identifiers.
+    """
+
+    raw_number = os.environ.get("FALLBACK_PR_NUMBER", "").strip()
+    head_sha = os.environ.get("FALLBACK_HEAD_SHA", "").strip()
+    author = os.environ.get("FALLBACK_AUTHOR", "").strip()
+    head_repository = os.environ.get("FALLBACK_HEAD_REPOSITORY", "").strip()
+    if not raw_number or not head_sha or not author or not head_repository:
+        return None
+    try:
+        number = int(raw_number, 10)
+        if number < 1:
+            return None
+        return [
+            valid_result(
+                {
+                    "pr_number": number,
+                    "author": author,
+                    "head_sha": head_sha,
+                    "head_repository": head_repository,
+                    "state": "failure",
+                    "failure_reasons": ["trusted automation could not produce a validation report; inspect the workflow log before retrying"],
+                    "changed_entries": [],
+                }
+            )
+        ]
+    except (RuntimeError, ValueError):
+        return None
+
+
+def load_results_or_event_fallback(path: Path) -> list[dict[str, object]]:
+    try:
+        return load_results(path)
+    except RuntimeError as error:
+        fallback = fallback_results_from_event()
+        if fallback is not None:
+            print(f"Validation report unavailable; publishing fail-closed event fallback: {error}", file=sys.stderr)
+            return fallback
+        raise
+
+
 def status_details(result: dict[str, object]) -> tuple[str, str]:
     if result["state"] == "success":
         return "success", "Catalog contribution requirements passed"
@@ -273,7 +318,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
         repository = require_repository(args.repository.strip())
-        results = load_results(args.report)
+        results = load_results_or_event_fallback(args.report)
     except (RuntimeError, ValueError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1

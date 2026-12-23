@@ -93,6 +93,13 @@ class CatalogValidationTests(unittest.TestCase):
         errors = catalog_lib.validate_url("https://github.com/anomalyco/blood/blob/main/docs/guide/README.md")
         self.assertTrue(any("canonical `dev` branch" in error for error in errors))
 
+    def test_github_mirror_hosts_do_not_bypass_repository_policy(self) -> None:
+        errors = catalog_lib.validate_url("https://www.github.com/jkindrix/blood")
+        self.assertTrue(any("canonical github.com" in error for error in errors))
+        self.assertTrue(any("unrelated project" in error for error in errors))
+        errors = catalog_lib.validate_url("https://raw.githubusercontent.com/anomalyco/blood/main/docs/guide/README.md")
+        self.assertTrue(any("canonical github.com" in error for error in errors))
+
     def test_sections_must_be_in_required_order(self) -> None:
         data = minimal_readme()
         official = "## Official\n\n- [Official Resource](https://github.com/example/1) - A useful verified description of Official Resource.\n"

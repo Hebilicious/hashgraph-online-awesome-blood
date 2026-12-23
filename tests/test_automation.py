@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -130,6 +131,29 @@ class PublishPrChecksTests(unittest.TestCase):
         self.assertEqual(publish.status_details(publish.valid_result(passing))[0], "success")
         self.assertEqual(publish.status_details(publish.valid_result(result_payload()))[0], "failure")
 
+    def test_missing_report_uses_validated_fail_closed_event_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "missing.json"
+            env = {
+                "FALLBACK_PR_NUMBER": "7",
+                "FALLBACK_HEAD_SHA": "a" * 40,
+                "FALLBACK_AUTHOR": "octocat",
+                "FALLBACK_HEAD_REPOSITORY": "octocat/awesome-blood",
+            }
+            with patch.dict(os.environ, env, clear=False):
+                results = publish.load_results_or_event_fallback(missing)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["state"], "failure")
+        self.assertEqual(results[0]["pr_number"], 7)
+
+    def test_missing_report_without_event_metadata_still_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "missing.json"
+            env = {key: "" for key in ("FALLBACK_PR_NUMBER", "FALLBACK_HEAD_SHA", "FALLBACK_AUTHOR", "FALLBACK_HEAD_REPOSITORY")}
+            with patch.dict(os.environ, env, clear=False):
+                with self.assertRaises(RuntimeError):
+                    publish.load_results_or_event_fallback(missing)
+
 
 class RequireRepoStarTests(unittest.TestCase):
     def test_star_check_result_human_and_bot_paths(self) -> None:
@@ -147,11 +171,18 @@ class RequireRepoStarTests(unittest.TestCase):
             logins = star.repository_stargazers("owner/repo", "token")
         self.assertEqual(logins, frozenset({"octocat", "seconduser"}))
 
+    def test_head_recheck_api_error_fails_closed(self) -> None:
+        with patch.object(star, "github_api", side_effect=github_rest.GitHubApiError("temporary")):
+            with self.assertRaises(github_rest.GitHubApiError):
+                star.pull_request_still_current("owner/repo", 7, "a" * 40, "token")
+
 
 class ValidateOpenPrsTests(unittest.TestCase):
-    def test_bounded_failure_collapses_and_limits_text(self) -> None:
-        text = open_prs.bounded_failure("  line one\n" + "x" * 1000)
+    def test_bounded_failure_collapses_sanitizes_and_limits_text(self) -> None:
+        text = open_prs.bounded_failure("  <bad> `line` one\n" + "x" * 1000)
         self.assertNotIn("\n", text)
+        self.assertNotIn("<bad>", text)
+        self.assertNotIn("`", text)
         self.assertLessEqual(len(text), open_prs.MAX_FAILURE_LENGTH)
 
 

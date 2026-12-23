@@ -113,6 +113,10 @@ jobs:
           python-version-file: .python-version
 
       - name: Download validation report
+        # A missing artifact must not strand a pull request without a gate result.
+        # The publisher validates the report as untrusted input and has a narrow
+        # fail-closed fallback for the single triggering pull request.
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: blood-open-pr-validation
@@ -123,4 +127,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           REPORT_FILE: ${{ runner.temp }}/blood-open-pr-validation/blood-open-pr-validation.json
           SWEEP_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          FALLBACK_PR_NUMBER: ${{ github.event.pull_request.number }}
+          FALLBACK_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FALLBACK_AUTHOR: ${{ github.event.pull_request.user.login }}
+          FALLBACK_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: python3 scripts/publish-pr-checks.py --report "$REPORT_FILE"

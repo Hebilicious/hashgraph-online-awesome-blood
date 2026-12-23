@@ -43,7 +43,7 @@ def slugify(value: str) -> str:
 
 def github_parts(url: str) -> tuple[str, str] | None:
     parts = urlsplit(url)
-    if (parts.hostname or "").lower() != "github.com":
+    if (parts.hostname or "").lower() not in {"github.com", "www.github.com"}:
         return None
     components = [component for component in parts.path.split("/") if component]
     if len(components) < 2:
@@ -56,7 +56,7 @@ def origin_for(url: str) -> str:
     host = (parts.hostname or "").lower()
     if host == "blood-lang.org":
         return "official"
-    if host == "github.com":
+    if host in {"github.com", "www.github.com"}:
         github = github_parts(url)
         if github and github[0].lower() == "anomalyco":
             return "official"

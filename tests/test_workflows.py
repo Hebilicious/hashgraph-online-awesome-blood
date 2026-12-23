@@ -98,9 +98,12 @@ class WorkflowTests(unittest.TestCase):
                     self.assertIs(config.get("persist-credentials"), False)
             self.assertGreaterEqual(checkout_count, 1)
 
-    def test_pull_request_target_files_do_not_reference_pr_head_checkout(self) -> None:
+    def test_pull_request_target_files_do_not_reference_pr_head_checkout_refs(self) -> None:
+        # The exact head SHA may be carried as validated inert metadata for a
+        # fail-closed status fallback. Checkout trust is enforced structurally
+        # above by requiring actions/checkout to use the default branch. What
+        # must never appear is a movable contributor-controlled ref.
         forbidden = (
-            "github.event.pull_request.head.sha",
             "github.event.pull_request.head.ref",
             "refs/pull/",
         )

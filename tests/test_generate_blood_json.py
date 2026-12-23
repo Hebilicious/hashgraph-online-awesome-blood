@@ -26,6 +26,18 @@ class GenerateBloodJsonTests(unittest.TestCase):
         self.assertEqual(rendered, generate_blood_json.render_index(generate_blood_json.build_index(markdown)))
         self.assertEqual((ROOT / "blood.json").read_text(encoding="utf-8"), rendered)
 
+    def test_schema_constraints_match_offline_entry_validation(self) -> None:
+        import json
+
+        import catalog_lib
+
+        schema = json.loads((ROOT / "schema/blood-resource-feed.schema.json").read_text(encoding="utf-8"))
+        resource = schema["properties"]["resources"]["items"]["properties"]
+        self.assertEqual(resource["description"]["maxLength"], catalog_lib.MAX_DESCRIPTION_LENGTH)
+        self.assertEqual(resource["description"]["minLength"], catalog_lib.MIN_DESCRIPTION_LENGTH)
+        self.assertEqual(resource["name"]["maxLength"], catalog_lib.MAX_NAME_LENGTH)
+        self.assertNotIn("subsection", resource)
+
 
 if __name__ == "__main__":
     unittest.main()
