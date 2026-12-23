@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-feed.schema.json",
+  "title": "Awesome Blood resource feed",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "version", "name", "source", "total", "categories", "resources"],
+  "properties": {
+    "$schema": { "type": "string", "format": "uri" },
+    "version": { "type": "string" },
+    "name": { "const": "awesome-blood" },
+    "source": { "type": "string", "format": "uri" },
+    "total": { "type": "integer", "minimum": 0 },
+    "categories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "count"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "count": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "resources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "slug", "url", "description", "category", "section", "origin", "host"],
+        "properties": {
+          "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+          "slug": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+          "url": { "type": "string", "format": "uri" },
+          "description": { "type": "string", "minLength": 20, "maxLength": 280 },
+          "category": {
+            "type": "string",
+            "enum": ["official", "documentation", "toolchain", "packages", "editors", "cli-tools", "examples", "benchmarks", "community", "media"]
+          },
+          "section": { "type": "string" },
+          "origin": { "type": "string", "enum": ["official", "community"] },
+          "host": { "type": "string" },
+          "github": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["owner", "repo"],
+            "properties": {
+              "owner": { "type": "string" },
+              "repo": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

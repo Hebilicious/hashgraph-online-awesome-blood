@@ -1,0 +1,79 @@
+name: Require Repository Star
+
+# Merge enforcement comes from a repository ruleset requiring the
+# `Repository Star Requirement` status on pull request heads. Keep that ruleset
+# context in sync with STATUS_CONTEXT in scripts/require-repo-star.py.
+#
+# SECURITY BOUNDARY: pull_request_target gives this workflow access to a token
+# that can write commit statuses in the base repository. The workflow checks out
+# only default-branch automation. It reads pull-request metadata and public star
+# state through the GitHub API and never checks out or executes fork code.
+
+on:
+  pull_request_target:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+  watch:
+    types:
+      - started
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Optional open PR number to refresh"
+        required: false
+        type: string
+      author:
+        description: "Optional GitHub login whose open PRs should be refreshed"
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: blood-repository-star-gate
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish repository star gate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Check out trusted gate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Publish star checks
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          WATCH_ACTOR: ${{ github.event.sender.login }}
+          DISPATCH_AUTHOR: ${{ inputs.author }}
+          STAR_GATE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gate_args=(--run-url "$STAR_GATE_RUN_URL")
+          if [[ -n "$PR_NUMBER" ]]; then
+            gate_args+=(--pr-number "$PR_NUMBER")
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "watch" ]]; then
+            gate_args+=(--author "$WATCH_ACTOR")
+          elif [[ -n "$DISPATCH_AUTHOR" ]]; then
+            gate_args+=(--author "$DISPATCH_AUTHOR")
+          fi
+          python3 scripts/require-repo-star.py "${gate_args[@]}"
