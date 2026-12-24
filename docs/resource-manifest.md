@@ -1,6 +1,6 @@
 # Blood Resource Manifest Specification
 
-Version: `1.0.0`
+Version: `1.1.0`
 
 A Blood resource manifest is a small JSON document that a resource author keeps in the resource's own repository. It gives catalogs, registries, documentation indexes, and other ecosystem tooling a stable machine-readable description of the resource without requiring those consumers to infer metadata from a README.
 
@@ -28,7 +28,7 @@ The document must be UTF-8 JSON without a byte-order mark, with one top-level ob
 Use the canonical schema in local validation:
 
 - Human specification: this document
-- JSON Schema: [`schema/blood-resource-v1.0.0.schema.json`](../schema/blood-resource-v1.0.0.schema.json)
+- JSON Schema: [`schema/blood-resource-v1.1.0.schema.json`](../schema/blood-resource-v1.1.0.schema.json)
 - Valid example: [`examples/blood-resource.example.json`](../examples/blood-resource.example.json)
 
 The schema filename carries the exact specification version so future versions can coexist at distinct canonical URLs. The canonical `$schema` value uses `raw.githubusercontent.com` because it is a machine-retrievable schema identifier, not a human catalog resource link; the catalog's raw-host restriction still applies to resource URLs inside manifests. The `main` branch is the published source of truth. Consumers that require immutable bytes should vendor the schema or pin a commit of this repository.
@@ -37,8 +37,8 @@ A minimal manifest is:
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.0.0.schema.json",
-  "specVersion": "1.0.0",
+  "$schema": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.1.0.schema.json",
+  "specVersion": "1.1.0",
   "name": "blood-csv",
   "kind": "package",
   "summary": "CSV parsing and encoding utilities for Blood applications.",
@@ -83,6 +83,8 @@ The mapping is advisory. Awesome Blood maintainers still decide whether and wher
 | `homepage` | string | Public project homepage when distinct from `url`. |
 | `documentation` | string | Public documentation URL. |
 | `license` | string | SPDX license expression, such as `MIT OR Apache-2.0`, when the resource has one. Omit it when unknown rather than guessing. |
+| `icon` | string | HTTPS URL of the square resource logo (SVG, PNG or WebP, at least 128×128 pixels recommended), introduced in version 1.1.0. Catalogs show it on cards and the detail page. Host it at a stable URL such as a `raw.githubusercontent.com` path inside the resource repository. |
+| `screenshots` | array | Up to 6 screenshots or rendered-output previews, introduced in version 1.1.0. Each entry requires `url` (HTTPS image URL) and `alt` (plain-text description of what the image shows); `caption` is optional display text. |
 | `blood` | object | Blood compatibility metadata; see below. |
 | `platforms` | array | Supported runtime platforms, at most 7. Version 1 values are `linux`, `macos`, `windows`, `wasm`, `web`, `ios`, and `android`. |
 | `maturity` | string | Author-declared maturity: `experimental`, `alpha`, `beta`, `stable`, or `archived`. Consumers must label this as author-declared. |
@@ -93,6 +95,8 @@ The mapping is advisory. Awesome Blood maintainers still decide whether and wher
 | `links` | array | Up to 12 additional labeled links with a `kind` of `documentation`, `download`, `source`, `release`, `demo`, `article`, `video`, `discussion`, or `other`. |
 
 All optional URL fields must be canonical public HTTPS URLs. Do not use URL shorteners, credentials in URLs, IP-literal hosts, tracking parameters, mirrors, or unnecessary redirects.
+
+`icon` and `screenshots` image URLs are media assets, not resource links: stable raw-content hosts such as `raw.githubusercontent.com` are allowed and recommended for them, because catalogs proxy or hotlink the image bytes rather than sending readers to the URL. Image URLs should end in the image extension (`.svg`, `.png` or `.webp` for icons; those plus `.jpg`, `.jpeg` or `.gif` for screenshots) so consumers can render them without content sniffing.
 
 For `platforms`, `wasm` means portable WebAssembly output and `web` means a browser-hosted integration or application environment. A browser-targeted resource can declare both when both apply.
 
@@ -167,6 +171,6 @@ Version 1 deliberately does not copy manifest URLs or manifest contents into `bl
 
 ## Versioning policy
 
-Version `1.0.0` is the first stable manifest contract. A future incompatible change must use a new `specVersion` and a new versioned schema filename so both versions remain available at distinct canonical URLs. Consumers should pin validation to the schema for the manifest version they intend to consume and should surface unsupported versions as validation errors.
+Version `1.0.0` is the first stable manifest contract. Version `1.1.0` adds the optional `icon` and `screenshots` fields and accepts every document version 1.0.0 accepts; existing 1.0.0 manifests remain valid without changes. A future incompatible change must use a new `specVersion` and a new versioned schema filename so both versions remain available at distinct canonical URLs. The validator selects the schema from the manifest's `specVersion`, so it validates 1.0.0 and 1.1.0 documents against their own contracts. Consumers should pin validation to the schema for the manifest version they intend to consume and should surface unsupported versions as validation errors.
 
 Small corrections to this document that do not change accepted JSON documents may be made without a version bump. Changes to required fields, field meanings, enumerations, validation constraints, or the closed-object policy require a specification-version decision in review.

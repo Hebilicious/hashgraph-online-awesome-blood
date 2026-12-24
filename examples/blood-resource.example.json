@@ -1,6 +1,6 @@
 {
-  "$schema": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.0.0.schema.json",
-  "specVersion": "1.0.0",
+  "$schema": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.1.0.schema.json",
+  "specVersion": "1.1.0",
   "name": "blood-csv",
   "version": "0.2.0",
   "kind": "package",
@@ -13,13 +13,32 @@
   "homepage": "https://example.com/blood-csv",
   "documentation": "https://example.com/blood-csv/docs",
   "license": "MIT OR Apache-2.0",
+  "icon": "https://raw.githubusercontent.com/example/blood-csv/main/assets/blood-csv-icon.svg",
+  "screenshots": [
+    {
+      "url": "https://raw.githubusercontent.com/example/blood-csv/main/assets/csv-import-terminal.png",
+      "alt": "Terminal output of a Blood program importing rows from a CSV file with blood-csv.",
+      "caption": "Importing CSV rows with the streaming reader in a terminal app."
+    }
+  ],
   "blood": {
-    "testedVersions": ["0.0.20"],
+    "testedVersions": [
+      "0.0.20"
+    ],
     "notes": "Tested against the public pre-alpha compiler; exact-version compatibility is not guaranteed before Blood 1.0."
   },
-  "platforms": ["linux", "macos", "windows", "wasm"],
+  "platforms": [
+    "linux",
+    "macos",
+    "windows",
+    "wasm"
+  ],
   "maturity": "experimental",
-  "topics": ["csv", "data", "parser"],
+  "topics": [
+    "csv",
+    "data",
+    "parser"
+  ],
   "maintainers": [
     {
       "github": "example",
