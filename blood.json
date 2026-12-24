@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "name": "awesome-blood",
   "source": "https://github.com/hashgraph-online/awesome-blood",
-  "total": 36,
+  "total": 37,
   "categories": [
     {
       "id": "official",
@@ -23,7 +23,7 @@
     {
       "id": "packages",
       "title": "Standard Library & Packages",
-      "count": 4
+      "count": 5
     },
     {
       "id": "editors",
@@ -233,6 +233,20 @@
       "github": {
         "owner": "anomalyco",
         "repo": "blood"
+      }
+    },
+    {
+      "name": "Spatter",
+      "slug": "spatter",
+      "url": "https://github.com/rvcas/spatter",
+      "description": "A Drizzle-like type-safe SQL query builder for Blood.",
+      "category": "packages",
+      "section": "Standard Library & Packages",
+      "origin": "community",
+      "host": "github.com",
+      "github": {
+        "owner": "rvcas",
+        "repo": "spatter"
       }
     },
     {
