@@ -72,6 +72,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ERROR: {error}", file=sys.stderr)
             return 1
 
+    scan_matrix = []
+    seen_repos = set()
+    for entry in changed:
+        # Scan only GitHub-hosted contributions; documentation or guide links
+        # are not scannable source trees. Everything the scan needs is derived
+        # from the README line itself, treated strictly as data.
+        parts = entry.url.removeprefix("https://").split("/")
+        if len(parts) >= 3 and parts[0] == "github.com":
+            owner_repo = (parts[1], parts[2])
+            if owner_repo not in seen_repos and all(
+                part and all(ch.isalnum() or ch in "-_." for ch in part) for part in owner_repo
+            ):
+                seen_repos.add(owner_repo)
+                scan_matrix.append({"owner": owner_repo[0], "repo": owner_repo[1], "name": entry.name})
+
     result = {
         "schema_version": "blood-local-contribution-validation.v1",
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -90,6 +105,7 @@ def main(argv: list[str] | None = None) -> int:
             for entry in changed
         ],
         "issues": [issue.format() for issue in issues],
+        "scan_matrix": scan_matrix,
     }
     if args.output_json:
         args.output_json.parent.mkdir(parents=True, exist_ok=True)
