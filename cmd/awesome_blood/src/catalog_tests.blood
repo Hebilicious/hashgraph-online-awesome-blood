@@ -1,0 +1,162 @@
+/// Tests for reading and checking the catalog, and for the files made from it.
+namespace awesome_blood
+
+fn row(name: str) -> str { "- [$name](https://github.com/example/${slug_of(name)}) - A useful verified description of $name." }
+
+/// A README with `rows` in the named section and an entry or a note in every other one.
+fn readme(section: str, rows: [str], filled: bool) -> str {
+    let out = "# Fixture\n\n"
+    for i in 0..SECTIONS.len {
+        out.push("## ${SECTIONS[i]}\n\n")
+        if SECTIONS[i] == section { for r in rows { out.push("$r\n") } }
+        else if filled { out.push("- [${SECTIONS[i]} Resource](https://github.com/example/$i) - A useful verified description of the resource.\n") }
+        else { out.push("_No entries yet; this category is emerging._\n") }
+        out.push("\n")
+    }
+    out.push("## Contributing\n\nSee the guide.\n")
+    out
+}
+
+fn faults(s: str) -> str {
+    let out = ""
+    for i in check_catalog(s).issues { out.push("${i.text()}\n") }
+    out
+}
+
+fn one(line: str) -> str { faults(readme("Official", [line.clone()], false)) }
+
+test "a complete catalog has no faults" {
+    let c = check_catalog(readme("", [], true))
+    assert c.issues.is_empty()
+    assert c.entries.len() == 10
+}
+
+test "the list in this repository is valid and blood.json matches it" {
+    provide { std.sys.Host } {
+        let c = check_catalog(std.sys.Fs.read_text("README.md")?)
+        assert c.issues.is_empty()
+        assert c.entries.len() >= 35
+        assert build_index(c.entries)? == std.sys.Fs.read_text("blood.json")?
+    }
+}
+
+test "a line that is not one entry is refused" {
+    let good = row("Alpha")
+    assert one(good) == ""
+    for bad in [
+        "- [Alpha](https://github.com/example/alpha)",
+        "- [Alpha](http://github.com/example/alpha) - A useful verified description.",
+        "- [Alpha](https://github.com/example/a b) - A useful verified description.",
+        "- [Alpha](https://github.com/example/a(b)) - A useful verified description.",
+        "- [](https://github.com/example/a) - A useful verified description.",
+        "- Alpha https://github.com/example/alpha",
+        "  $good",
+    ] { assert one(bad).contains("must be one line in the form") }
+}
+
+test "text rules" {
+    let head = "- [Alpha](https://github.com/example/alpha) - "
+    assert one("${head}First sentence here. Second sentence").contains("single sentence")
+    assert one("${head}First sentence here. Second sentence").contains("end with a period")
+    assert one("${head}Too short.").contains("20-280 characters")
+    assert one("${head}A useful <b>verified</b> description.").contains("without HTML")
+    assert one("${head}A useful description with a \u{9f} control.").contains("control characters")
+    assert one("- [A](https://github.com/example/alpha) - A useful verified description.").contains("2-100 characters")
+}
+
+test "a hidden line break cannot carry a second entry" {
+    assert one("${row("Alpha")}\u{2028}- [Beta](https://github.com/example/beta)").contains("must be one line")
+    assert lines_of("a\r\nb\rc\u{85}d\n") == ["a", "b", "c", "d"]
+}
+
+test "address rules" {
+    for (url, why) in [
+        ("https://user:secret@example.com/project", "credentials"),
+        ("https://bit.ly/project", "shorteners"),
+        ("https://127.0.0.1/project", "IP address"),
+        ("https://example.com/project?utm_source=x", "tracking"),
+        ("https://github.com/jkindrix/blood", "unrelated project"),
+        ("https://www.github.com/jkindrix/blood", "unrelated project"),
+        ("https://github.com/anomalyco/blood/blob/main/docs/README.md", "canonical `dev` branch"),
+        ("https://raw.githubusercontent.com/anomalyco/blood/main/README.md", "canonical github.com"),
+    ] { assert one("- [Alpha]($url) - A useful verified description.").contains(why) }
+}
+
+test "duplicates are found by name and by address" {
+    let said = faults(readme("Official", ["- [Same](https://github.com/example/project) - A useful verified description.", "- [same](https://github.com/example/project/) - A useful verified description."], false))
+    assert said.contains("duplicate entry name") && said.contains("duplicate canonical URL")
+}
+
+test "sections" {
+    let good = readme("", [], true)
+    assert faults(std.text.replace(good, "## Official\n", "## Officials\n")).contains("Official:required catalog section is missing")
+    assert faults("$good\n## Official\n\n${row("Extra")}\n").contains("heading is duplicated")
+    let swapped = std.text.replace(std.text.replace(std.text.replace(good, "## Official\n", "## X\n"), "## Documentation\n", "## Official\n"), "## X\n", "## Documentation\n")
+    assert faults(swapped).contains("out of order")
+    assert faults(std.text.replace(readme("", [], false), "_No entries yet; this category is emerging._", "")).contains("section has no entries")
+}
+
+test "order ignores case" {
+    assert faults(readme("Official", [row("Alpha"), row("beta"), row("Gamma")], false)) == ""
+    let said = faults(readme("Official", [row("Gamma"), row("beta"), row("Alpha")], false))
+    assert said.contains("current order is Gamma, beta, Alpha; expected order is Alpha, beta, Gamma")
+}
+
+fn changed(base: str, head: str) -> str {
+    let out = ""
+    for e in changed_entries(base, head) { out.push("${e.section}/${e.name} ") }
+    out
+}
+
+test "added, edited and moved entries count as changed" {
+    let base = readme("", [], true)
+    let added = std.text.replace(base, "## Documentation\n\n", "## Documentation\n\n${row("Added")}\n")
+    let edited = std.text.replace(added, "description of Added.", "account of Added.")
+    let moved = readme("", [], true)
+    moved = std.text.replace(moved, "## Community\n\n", "## Community\n\n${row("Added")}\n")
+    assert changed(base, base) == ""
+    assert changed(base, added) == "Documentation/Added "
+    assert changed(added, edited) == "Documentation/Added "
+    assert changed(added, moved) == "Community/Added "
+}
+
+test "the index names each resource" {
+    let base = readme("", [], true)
+    let index = build_index(check_catalog(base).entries)?
+    let v = std.json.Value.parse(index)?
+    assert v.get("name")?.as_str() == .Some("awesome-blood")
+    assert index.contains("\"id\": \"cli-tools\"") && index.contains("\"origin\": \"community\"")
+    assert slug_of("  C++ & Blood!  ") == "c-blood"
+    assert slug_of("血") == "resource"
+    let twice = check_catalog(readme("Official", [row("A B"), "- [A-B](https://github.com/example/other) - A useful verified description."], false))
+    assert (try build_index(twice.entries)) is .Err(_)
+}
+
+test "the feed schema and the entry rules agree" {
+    let schema = provide { std.sys.Host } { std.sys.Fs.read_text("schema/blood-resource-feed.schema.json")? }
+    let fields = std.json.Value.parse(schema)?.get("properties")?.get("resources")?.get("items")?.get("properties")?
+    assert "${fields.get("description")?.get("maxLength")?}" == "${blood_resource.MAX_SUMMARY_CHARS}"
+    assert "${fields.get("description")?.get("minLength")?}" == "${blood_resource.MIN_SUMMARY_CHARS}"
+    assert "${fields.get("name")?.get("maxLength")?}" == "${blood_resource.MAX_NAME_CHARS}"
+}
+
+test "revision names cannot be options or ranges" {
+    for good in ["main", "origin/main", "v1.2.3", "0d07ddcf"] { assert is_git_ref(good) }
+    for bad in ["", "--output=x", "a..b", "main/", "a b", "a;b", "a:b", "$$x", "a\nb"] { assert !is_git_ref(bad) }
+}
+
+fn target(url: str) -> Entry { Entry { section: "Community", line: 1, name: "N", url: url.clone(), description: "D" } }
+
+test "scan targets are repositories only, once each" {
+    let rows = scan_targets([
+        target("https://github.com/example/one"),
+        target("https://github.com/example/one/tree/dev"),
+        target("https://github.com/example"),
+        target("https://github.com/example/.."),
+        target("https://github.com/example/a$$(id)"),
+        target("https://example.com/example/two"),
+    ])
+    assert rows.len() == 1
+    let whole = contribution_report("main", "t", check_catalog(""), [])
+    assert whole.contains("\"valid\": false") && whole.contains("\"scan_matrix\": []")
+}

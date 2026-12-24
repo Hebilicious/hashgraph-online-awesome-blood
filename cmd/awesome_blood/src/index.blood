@@ -1,0 +1,127 @@
+/// `catalog index`: writes blood.json, the machine-readable form of the catalog.
+namespace awesome_blood
+
+const FEED_VERSION: str = "1.0.0"
+const SOURCE_URL: str = "https://github.com/hashgraph-online/awesome-blood"
+const FEED_SCHEMA_URL: str = "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-feed.schema.json"
+/// In the order of `SECTIONS`.
+const CATEGORIES: [str; 10] = ["official", "documentation", "toolchain", "packages", "editors", "cli-tools", "examples", "benchmarks", "community", "media"]
+
+pub fn slug_of(name: str) -> str {
+    let out = ""
+    let gap = false
+    for c in std.text.lower(name).chars() {
+        if (c >= 97 && c <= 122) || (c >= 48 && c <= 57) {
+            if gap && !out.is_empty() { out.push("-") }
+            gap = false
+            out.push_char(c)
+        } else { gap = true }
+    }
+    if out.is_empty() { "resource" } else { out }
+}
+
+/// Owner and repository of a github.com address.
+pub fn github_of(url: str) -> Option<(str, str)> {
+    let Result.Ok(parts) = try blood_resource.split_url(url) else { return .None }
+    let host = std.text.lower(parts.host)
+    if host != "github.com" && host != "www.github.com" { return .None }
+    let names: Vec<str> = []
+    for piece in parts.path.split("/") { if !piece.is_empty() { names.push(piece.clone()) } }
+    if names.len() < 2 { return .None }
+    let repo = if names[1].ends_with(".git") { names[1][..names[1].len() - 4].clone() } else { names[1].clone() }
+    .Some((names[0].clone(), repo))
+}
+
+priv fn origin_of(url: str, host: str) -> str {
+    if host == "blood-lang.org" { return "official" }
+    if github_of(url) is .Some(pair) { if std.text.lower(pair.0) == "anomalyco" { return "official" } }
+    if host == "discord.gg" {
+        if (try blood_resource.split_url(url)) is .Ok(parts) {
+            if std.text.lower(std.text.trim_matches(parts.path, "/")) == "blood-lang" { return "official" }
+        }
+    }
+    "community"
+}
+
+priv fn record(e: Entry) -> Json {
+    let host = match try blood_resource.split_url(e.url) { .Ok(p) => std.text.lower(p.host), .Err(_) => "" }
+    let category = ""
+    for i in 0..SECTIONS.len { if SECTIONS[i] == e.section { category = CATEGORIES[i].clone() } }
+    let fields: Vec<(str, Json)> = [
+        ("name", text(e.name)),
+        ("slug", text(slug_of(e.name))),
+        ("url", text(e.url)),
+        ("description", text(e.description)),
+        ("category", text(category)),
+        ("section", text(e.section)),
+        ("origin", text(origin_of(e.url, host))),
+        ("host", text(host)),
+    ]
+    if github_of(e.url) is .Some(pair) {
+        fields.push(("github", Json.Object([("owner", text(pair.0)), ("repo", text(pair.1))])))
+    }
+    Json.Object(fields)
+}
+
+/// The catalog holds something the index cannot show.
+pub struct IndexRefused { pub why: str }
+
+/// The text of blood.json for a catalog without faults.
+pub fn build_index(entries: Vec<Entry>) -> str fails { IndexRefused } {
+    let slugs: std.Set<str> = std.Set.new()
+    let twice: Vec<str> = []
+    let resources: Vec<Json> = []
+    for e in entries {
+        let slug = slug_of(e.name)
+        if slugs.contains(slug) { if !twice.contains(slug) { twice.push(slug.clone()) } }
+        slugs.insert(slug)
+        resources.push(record(e))
+    }
+    if !twice.is_empty() {
+        twice.sort()
+        fail IndexRefused { why: "duplicate generated slug(s): ${std.text.join(twice, ", ")}" }
+    }
+    let categories: Vec<Json> = []
+    for i in 0..SECTIONS.len {
+        let count = 0u64
+        for e in entries { if e.section == SECTIONS[i] { count = count + 1 } }
+        if count > 0 { categories.push(Json.Object([("id", text(CATEGORIES[i])), ("title", text(SECTIONS[i])), ("count", Json.Int(count))])) }
+    }
+    render(Json.Object([
+        ("$$schema", text(FEED_SCHEMA_URL)),
+        ("version", text(FEED_VERSION)),
+        ("name", text("awesome-blood")),
+        ("source", text(SOURCE_URL)),
+        ("total", Json.Int(entries.len())),
+        ("categories", Json.List(categories)),
+        ("resources", Json.List(resources)),
+    ]))
+}
+
+pub fn catalog_index(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Usage, Unread } {
+    let options = Options.parse(words, ["--readme", "--output"], ["--check"])?
+    if !options.operands.is_empty() { fail Usage { why: "catalog index takes no plain arguments" } }
+    let output = options.value("--output") ?? "blood.json"
+    let catalog = check_catalog(read_file(options.value("--readme") ?? "README.md")?)
+    if !catalog.issues.is_empty() {
+        say_faults(catalog.issues)
+        return 1
+    }
+    let wanted = try { build_index(catalog.entries)? } catch {
+        IndexRefused { why } => {
+            say_error("ERROR: $why")
+            return 1
+        },
+    }
+    if options.has("--check") {
+        if read_file(output)? != wanted {
+            say_error("ERROR: $output is out of date; run `awesome_blood catalog index`")
+            return 1
+        }
+        say("OK: $output matches README.md")
+        return 0
+    }
+    try { std.sys.write_text(output, wanted)? } catch { _ => fail Unread { why: "$output could not be written" } }
+    say("Wrote $output")
+    0
+}

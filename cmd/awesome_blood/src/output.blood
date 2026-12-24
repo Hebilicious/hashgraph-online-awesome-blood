@@ -9,3 +9,16 @@ pub fn say(line: str) needs { std.sys.Stdio } {
 pub fn say_error(line: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(line)
 }
+
+/// The current time as RFC 3339 in UTC.
+pub fn now_text() -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.sys.Clock.wall())
+}
+
+/// Writes a report file and the folder that holds it.
+pub fn write_report(path: str, body: str) needs { std.sys.Fs } fails { Unread } {
+    if (try path.rfind("/")) is .Ok(at) {
+        if at > 0 { let _made = try std.sys.Fs.make_dir_all(path[..at]) }
+    }
+    try { std.sys.write_text(path, body)? } catch { _ => fail Unread { why: "$path could not be written" } }
+}

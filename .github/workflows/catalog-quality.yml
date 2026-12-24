@@ -130,3 +130,9 @@ jobs:
 
       - name: Validate resource manifest example
         run: '"$RUNNER_TEMP/awesome_blood" manifest validate examples/blood-resource.example.json'
+
+      - name: Check the catalog and its index
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/awesome_blood" catalog check README.md
+          "$RUNNER_TEMP/awesome_blood" catalog index --check

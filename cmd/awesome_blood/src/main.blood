@@ -4,9 +4,14 @@ namespace awesome_blood
 
 const USAGE: str = "usage: awesome_blood <command> [options]
 
+  catalog check [README]                      check every entry of the list
+  catalog index [--check] [--readme FILE] [--output FILE]
+                                              write or compare blood.json
+  contribution validate [--base-ref REF] [--readme FILE] [--output-json FILE]
+                                              check the list and show what changed
   manifest validate [--schema FILE] FILE...   check blood-resource.json files"
 
-priv fn run(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Usage, blood_resource.SchemaRefused } {
+priv fn run(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { Usage, Unread, blood_resource.SchemaRefused } {
     if words.len() == 1 && (words[0] == "--help" || words[0] == "-h") {
         say(USAGE)
         return 0
@@ -14,6 +19,9 @@ priv fn run(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { U
     if words.len() < 2 { fail Usage { why: "a command is needed" } }
     let rest = words[2..]
     match "${words[0]} ${words[1]}" {
+        "catalog check" => catalog_check(rest)?,
+        "catalog index" => catalog_index(rest)?,
+        "contribution validate" => contribution_validate(rest)?,
         "manifest validate" => manifest_validate(rest)?,
         _ => fail Usage { why: "unknown command ${words[0]} ${words[1]}" },
     }
@@ -25,6 +33,10 @@ pub fn main() -> u8 needs { std.sys.Host } {
             say_error("ERROR: $why")
             say_error(USAGE)
             2
+        },
+        Unread { why } => {
+            say_error("ERROR: $why")
+            1
         },
         blood_resource.SchemaRefused { why } => {
             say_error("ERROR: $why")

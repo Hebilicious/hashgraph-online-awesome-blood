@@ -1,0 +1,75 @@
+/// JSON output with two-space indentation and keys in the order they were added.
+namespace awesome_blood
+
+pub enum Json {
+    Null,
+    Str(str),
+    Int(u64),
+    Bool(bool),
+    List(Vec<Json>),
+    Object(Vec<(str, Json)>),
+}
+
+pub fn text(s: str) -> Json { Json.Str(s.clone()) }
+
+priv fn push_text(mut out: str, s: str) {
+    let hex = "0123456789abcdef"
+    out.push("\"")
+    for c in s.chars() {
+        if c == 34 { out.push("\\\"") }
+        else if c == 92 { out.push("\\\\") }
+        else if c == 10 { out.push("\\n") }
+        else if c == 13 { out.push("\\r") }
+        else if c == 9 { out.push("\\t") }
+        else if c == 8 { out.push("\\b") }
+        else if c == 12 { out.push("\\f") }
+        else if c < 32 {
+            let (high, low) = (c.to_u64() / 16, c.to_u64() % 16)
+            out.push("\\u00${hex[high..high + 1]}${hex[low..low + 1]}")
+        }
+        else { out.push_char(c) }
+    }
+    out.push("\"")
+}
+
+priv fn put(mut out: str, value: Json, pad: str) {
+    let deeper = "$pad  "
+    match value {
+        .Null => { out.push("null") },
+        .Str(s) => push_text(mut out, s),
+        .Int(n) => { out.push("$n") },
+        .Bool(b) => { out.push("$b") },
+        .List(items) => {
+            if items.is_empty() { out.push("[]"); return }
+            out.push("[")
+            let first = true
+            for item in items {
+                out.push(if first { "\n$deeper" } else { ",\n$deeper" })
+                first = false
+                put(mut out, item, deeper)
+            }
+            out.push("\n$pad]")
+        },
+        .Object(fields) => {
+            if fields.is_empty() { out.push("{}"); return }
+            out.push("{")
+            let first = true
+            for field in fields {
+                out.push(if first { "\n$deeper" } else { ",\n$deeper" })
+                first = false
+                push_text(mut out, field.0)
+                out.push(": ")
+                put(mut out, field.1, deeper)
+            }
+            out.push("\n$pad}")
+        },
+    }
+}
+
+/// The document as text, with a line feed at the end.
+pub fn render(value: Json) -> str {
+    let out = ""
+    put(mut out, value, "")
+    out.push("\n")
+    out
+}
