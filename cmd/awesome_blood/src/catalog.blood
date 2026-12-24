@@ -1,0 +1,296 @@
+/// The catalog in README.md, which is the source of truth: reads the entries and checks
+/// sections, order, duplicates, text and addresses. Nothing here opens a connection.
+namespace awesome_blood
+
+pub const SECTIONS: [str; 10] = [
+    "Official",
+    "Documentation",
+    "Compiler & Toolchain",
+    "Standard Library & Packages",
+    "Editor & IDE",
+    "Command-Line Tools",
+    "Examples & Demos",
+    "Benchmarks & Verification",
+    "Community",
+    "Articles & Media",
+]
+
+@derive(Eq)
+pub struct Entry {
+    pub section: str,
+    pub line: u64,
+    pub name: str,
+    pub url: str,
+    pub description: str,
+}
+
+pub struct CatalogIssue {
+    pub line: u64,
+    pub section: str,
+    pub message: str,
+}
+
+pub fn CatalogIssue.text(i: CatalogIssue) -> str {
+    if i.section.is_empty() { "line ${i.line}: ${i.message}" } else { "line ${i.line}: ${i.section}:${i.message}" }
+}
+
+pub struct Catalog {
+    pub entries: Vec<Entry> = [],
+    pub issues: Vec<CatalogIssue> = [],
+}
+
+/// Case-insensitive form used for order and duplicates.
+pub fn fold(s: str) -> str {
+    let low = std.text.lower(s)
+    std.text.replace(std.text.replace(low, "\u{df}", "ss"), "\u{3c2}", "\u{3c3}")
+}
+
+/// `text` cut at every character that some tool shows as a line break, so no break can
+/// hide a second entry from review.
+pub fn lines_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let (start, at) = (0u64, 0u64)
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        let next = at + d.len
+        if (d.c >= 10 && d.c <= 13) || (d.c >= 28 && d.c <= 30) || d.c == 0x85 || d.c == 0x2028 || d.c == 0x2029 {
+            out.push(s[start..at].clone())
+            if d.c == 13 && next < s.len() && s.byte(next) == '\n' { next = next + 1 }
+            start = next
+        }
+        at = next
+    }
+    if start < s.len() { out.push(s[start..].clone()) }
+    out
+}
+
+/// The title when `line` is a second-level heading.
+priv fn heading(line: str) -> Option<str> {
+    if !line.starts_with("##") || line.len() < 3 { return .None }
+    let rest = line[2..].clone()
+    if !blood_resource.is_space(std.text.decode_char(rest, 0).c) || blood_resource.char_count(rest) < 2 { return .None }
+    .Some(blood_resource.strip(rest))
+}
+
+/// `- [Name](https://address) - Description`, and nothing else on the line.
+priv fn entry_on(line: str, number: u64, section: str) -> Option<Entry> {
+    if !line.starts_with("- [") { return .None }
+    let after = line[3..].clone()
+    let Result.Ok(close) = try after.find("]") else { return .None }
+    let tail = after[close + 1..].clone()
+    if close == 0 || !tail.starts_with("(https://") { return .None }
+    let target = tail[1..].clone()
+    let Result.Ok(end) = try target.find(")") else { return .None }
+    let url = target[..end].clone()
+    if url.len() < 9 || url.contains("(") { return .None }
+    for c in url.chars() { if blood_resource.is_space(c) { return .None } }
+    let said = target[end + 1..].clone()
+    if !said.starts_with(" - ") || said.len() < 4 { return .None }
+    .Some(Entry {
+        section: section.clone(),
+        line: number,
+        name: blood_resource.strip(after[..close].clone()),
+        url,
+        description: blood_resource.strip(said[3..].clone()),
+    })
+}
+
+priv fn section_at(name: str) -> Option<u64> {
+    for i in 0..SECTIONS.len { if SECTIONS[i] == name { return .Some(i) } }
+    .None
+}
+
+priv fn is_emerging_note(line: str) -> bool {
+    let s = blood_resource.strip(line)
+    let low = std.text.lower(s)
+    s.starts_with("_") && s.ends_with("_") && (low.contains("emerging") || low.contains("no entries"))
+}
+
+const ONE_LINE: str = "catalog entries must be one line in the form `- [Name](https://example.test/resource) - Description.`"
+
+/// Reads the entries and reports faults in the structure.
+pub fn parse_catalog(readme: str) -> Catalog {
+    let out = Catalog {}
+    let current: Option<u64> = .None
+    // Line of each heading; 0 means the section is absent.
+    let found: Vec<u64> = []
+    let counts: Vec<u64> = []
+    let emerging: Vec<bool> = []
+    let order: Vec<u64> = []
+    for _s in SECTIONS {
+        found.push(0)
+        counts.push(0)
+        emerging.push(false)
+    }
+    let number = 0u64
+    for line in lines_of(readme) {
+        number = number + 1
+        if heading(line) is .Some(title) {
+            current = section_at(title)
+            if current is .Some(i) {
+                if found[i] > 0 {
+                    out.issues.push(CatalogIssue { line: number, section: title.clone(), message: "catalog section heading is duplicated" })
+                } else {
+                    found[i] = number
+                    order.push(i)
+                }
+            }
+            continue
+        }
+        let .Some(i) = current else { continue }
+        if is_emerging_note(line) { emerging[i] = true }
+        if blood_resource.strip(line).starts_with("- ") {
+            match entry_on(line, number, SECTIONS[i]) {
+                .Some(e) => {
+                    counts[i] = counts[i] + 1
+                    out.entries.push(e)
+                },
+                .None => out.issues.push(CatalogIssue { line: number, section: SECTIONS[i].clone(), message: ONE_LINE.clone() }),
+            }
+        }
+    }
+    for i in 0..SECTIONS.len {
+        if found[i] == 0 { out.issues.push(CatalogIssue { line: 1, section: SECTIONS[i].clone(), message: "required catalog section is missing" }) }
+    }
+    if order.len() == SECTIONS.len {
+        let sorted = true
+        for i in 0..order.len() { if order[i] != i { sorted = false } }
+        if !sorted {
+            let names: Vec<str> = []
+            for s in SECTIONS { names.push(s.clone()) }
+            out.issues.push(CatalogIssue { line: 1, section: "", message: "catalog sections are out of order; expected: ${std.text.join(names, ", ")}" })
+        }
+    }
+    for i in 0..SECTIONS.len {
+        if counts[i] == 0 && !emerging[i] {
+            let line = if found[i] > 0 { found[i] } else { 1 }
+            out.issues.push(CatalogIssue { line, section: SECTIONS[i].clone(), message: "section has no entries; add entries or an italic emerging-category note" })
+        }
+    }
+    out
+}
+
+priv fn is_plain(s: str) -> bool { !blood_resource.has_control(s) && !s.contains("<") && !s.contains(">") }
+
+/// What is wrong with one entry on its own.
+pub fn entry_faults(e: Entry) -> Vec<str> {
+    let out: Vec<str> = []
+    let name = blood_resource.char_count(e.name)
+    let said = blood_resource.char_count(e.description)
+    if name < blood_resource.MIN_NAME_CHARS || name > blood_resource.MAX_NAME_CHARS {
+        out.push("entry name must be ${blood_resource.MIN_NAME_CHARS}-${blood_resource.MAX_NAME_CHARS} characters")
+    }
+    if !is_plain(e.name) { out.push("entry name must be plain text without HTML or control characters") }
+    if !is_plain(e.description) { out.push("description must be plain text without HTML or control characters") }
+    if said < blood_resource.MIN_SUMMARY_CHARS || said > blood_resource.MAX_SUMMARY_CHARS {
+        out.push("description must be ${blood_resource.MIN_SUMMARY_CHARS}-${blood_resource.MAX_SUMMARY_CHARS} characters")
+    }
+    if !e.description.ends_with(".") { out.push("description must end with a period") }
+    if blood_resource.has_sentence_break(e.description) { out.push("description must be a single sentence") }
+    for fault in blood_resource.validate_url(e.url) { out.push(fault.clone()) }
+    out
+}
+
+priv fn comes_after(a: Entry, b: Entry) -> bool {
+    let (left, right) = (fold(a.name), fold(b.name))
+    left > right || (left == right && a.name > b.name)
+}
+
+/// Places of `entries` in the order the list should have.
+priv fn sorted_places(entries: Vec<Entry>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..entries.len() {
+        out.push(i)
+        let j = i
+        while j > 0 && comes_after(entries[out[j - 1]], entries[out[j]]) {
+            let held = out[j]
+            out[j] = out[j - 1]
+            out[j - 1] = held
+            j = j - 1
+        }
+    }
+    out
+}
+
+/// Reads the whole catalog and reports everything wrong with it.
+pub fn check_catalog(readme: str) -> Catalog {
+    let out = parse_catalog(readme)
+    for e in out.entries {
+        for why in entry_faults(e) { out.issues.push(CatalogIssue { line: e.line, section: e.section.clone(), message: why.clone() }) }
+    }
+    for section in SECTIONS {
+        let mine: Vec<Entry> = []
+        for e in out.entries { if e.section == section { mine.push(e.clone()) } }
+        let places = sorted_places(mine)
+        let ordered = true
+        let (now, wanted): (Vec<str>, Vec<str>) = ([], [])
+        for i in 0..places.len() {
+            if places[i] != i { ordered = false }
+            now.push(mine[i].name.clone())
+            wanted.push(mine[places[i]].name.clone())
+        }
+        if !ordered {
+            out.issues.push(CatalogIssue {
+                line: mine[0].line,
+                section: section.clone(),
+                message: "entries are not alphabetically sorted; current order is ${std.text.join(now, ", ")}; expected order is ${std.text.join(wanted, ", ")}",
+            })
+        }
+    }
+    let names: std.Map<str, u64> = std.Map.new()
+    let urls: std.Map<str, u64> = std.Map.new()
+    for e in out.entries {
+        let name = fold(e.name)
+        match try names.get(name) {
+            .Ok(line) => out.issues.push(CatalogIssue { line: e.line, section: e.section.clone(), message: "duplicate entry name also appears at line $line" }),
+            .Err(_) => { let _old = names.insert(name, e.line) },
+        }
+        let url = blood_resource.normalize_url(e.url)
+        match try urls.get(url) {
+            .Ok(line) => out.issues.push(CatalogIssue { line: e.line, section: e.section.clone(), message: "duplicate canonical URL also appears at line $line" }),
+            .Err(_) => { let _old = urls.insert(url, e.line) },
+        }
+    }
+    out
+}
+
+/// Entries of `head` that are new, or whose section, name, address or text changed.
+pub fn changed_entries(base: str, head: str) -> Vec<Entry> {
+    let before = parse_catalog(base).entries
+    let out: Vec<Entry> = []
+    for e in parse_catalog(head).entries {
+        let same = false
+        for b in before {
+            if b.section == e.section && fold(b.name) == fold(e.name) && b.description == e.description
+                && blood_resource.normalize_url(b.url) == blood_resource.normalize_url(e.url) { same = true; break }
+        }
+        if !same { out.push(e.clone()) }
+    }
+    out
+}
+
+/// Prints every fault and the total. The caller returns 1.
+pub fn say_faults(issues: Vec<CatalogIssue>) needs { std.sys.Stdio } {
+    for i in issues { say_error(i.text()) }
+    say_error("ERROR: catalog validation failed with ${issues.len()} issue(s)")
+}
+
+/// The command could not read something it was told to read.
+pub struct Unread { pub why: str }
+
+pub fn read_file(path: str) -> str needs { std.sys.Fs } fails { Unread } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => fail Unread { why: "$path could not be read" } }
+}
+
+pub fn catalog_check(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Usage, Unread } {
+    let options = Options.parse(words, [], [])?
+    if options.operands.len() > 1 { fail Usage { why: "catalog check takes one file" } }
+    let path = if options.operands.is_empty() { "README.md" } else { options.operands[0].clone() }
+    let catalog = check_catalog(read_file(path)?)
+    if !catalog.issues.is_empty() {
+        say_faults(catalog.issues)
+        return 1
+    }
+    say("Catalog validation passed for ${catalog.entries.len()} entries.")
+    0
+}

@@ -1,0 +1,45 @@
+/// Compares the catalog rules with results recorded from the tools they replaced.
+namespace awesome_blood
+
+const RECORDED_SHA256: str = "93522f1cf15386eb4e839da23f94741f3331b6aa0f1b02134fc739fcb29ae506"
+
+fn sha256_of(s: str) -> str {
+    let h = std.crypto.Sha256.new()
+    h.update(std.bytes.of_str(s))
+    let out = ""
+    let hex = "0123456789abcdef"
+    for b in h.finish() {
+        let n = b.to_u64()
+        out.push(hex[n / 16..n / 16 + 1])
+        out.push(hex[n % 16..n % 16 + 1])
+    }
+    out
+}
+
+fn field(v: std.json.Value, name: str) -> str fails { std.NotFound } { v.get(name)?.as_str() ?? "" }
+
+test "recorded catalogs give the recorded results" {
+    let recorded = provide { std.sys.Host } { std.sys.Fs.read_text("cmd/awesome_blood/testdata/catalog.json")? }
+    assert sha256_of(recorded) == RECORDED_SHA256
+    let std.json.Value.List { items } = std.json.Value.parse(recorded)? else { assert false; return }
+    assert items.len() == 60
+    let base = field(items[0], "readme")?
+    for i in 0..items.len() {
+        let readme = field(items[i], "readme")?
+        let c = check_catalog(readme)
+        let faults: Vec<str> = []
+        for x in c.issues { faults.push(x.text()) }
+        assert std.text.join(faults, "\n") == field(items[i], "faults")?
+        let names: Vec<str> = []
+        for e in changed_entries(base, readme) { names.push(e.name.clone()) }
+        let wanted: Vec<str> = []
+        if items[i].get("changed")? is .List { items: list } {
+            for j in 0..list.len() { wanted.push(list[j].as_str() ?? "") }
+        }
+        assert names == wanted
+        if c.issues.is_empty() {
+            let feed = try { build_index(c.entries)? } catch { IndexRefused { .. } => "refused" }
+            assert sha256_of(feed) == field(items[i], "feedSha256")?
+        }
+    }
+}

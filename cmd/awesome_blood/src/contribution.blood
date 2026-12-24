@@ -1,0 +1,91 @@
+/// `contribution validate`: checks the catalog in the working folder and lists the entries
+/// that differ from a base revision. The README is data; nothing it names is opened.
+namespace awesome_blood
+
+/// A revision name that Git cannot read as an option or a range.
+pub fn is_git_ref(s: str) -> bool {
+    if s.is_empty() || s.len() > 200 || s.contains("..") || s.ends_with("/") { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let plain = std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b)
+        if !plain && (i == 0 || !(b == '.' || b == '_' || b == '/' || b == '-')) { return false }
+    }
+    true
+}
+
+priv fn readme_at(git_ref: str) -> str needs { std.sys.Process } fails { Unread } {
+    if !is_git_ref(git_ref) { fail Unread { why: "unsafe or invalid git ref: ${blood_resource.quoted(git_ref)}" } }
+    let cmd = std.sys.command("git")
+    cmd.args = ["show", "$git_ref:README.md"]
+    cmd.timeout_ns = 60_000_000_000
+    let ran = try { std.sys.Process.run_status(cmd)? } catch { _ => fail Unread { why: "git does not start" } }
+    if ran.timed_out || !(ran.status is .Code { code: 0 }) { fail Unread { why: "could not read README.md at $git_ref" } }
+    ran.stdout.clone()
+}
+
+priv fn is_repo_word(s: str) -> bool {
+    if s.is_empty() || s == "." || s == ".." { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b == '-' || b == '_' || b == '.') { return false }
+    }
+    true
+}
+
+/// One scan for each GitHub repository among the changed entries.
+pub fn scan_targets(changed: Vec<Entry>) -> Vec<Json> {
+    let out: Vec<Json> = []
+    let seen: Vec<str> = []
+    for e in changed {
+        if !e.url.starts_with("https://github.com/") { continue }
+        let parts: Vec<str> = []
+        let tail = e.url[19..].clone()
+        for piece in tail.split("/") { parts.push(piece.clone()) }
+        if parts.len() < 2 || !is_repo_word(parts[0]) || !is_repo_word(parts[1]) { continue }
+        let key = "${parts[0]}/${parts[1]}"
+        if seen.contains(key) { continue }
+        seen.push(key)
+        out.push(Json.Object([("owner", text(parts[0])), ("repo", text(parts[1])), ("name", text(e.name))]))
+    }
+    out
+}
+
+pub fn contribution_report(base: str, at: str, catalog: Catalog, changed: Vec<Entry>) -> str {
+    let rows: Vec<Json> = []
+    for e in changed {
+        rows.push(Json.Object([("section", text(e.section)), ("name", text(e.name)), ("url", text(e.url)), ("line", Json.Int(e.line))]))
+    }
+    let faults: Vec<Json> = []
+    for i in catalog.issues { faults.push(text(i.text())) }
+    render(Json.Object([
+        ("schema_version", text("blood-local-contribution-validation.v1")),
+        ("generated_at", text(at)),
+        ("base_ref", text(base)),
+        ("valid", Json.Bool(catalog.issues.is_empty())),
+        ("issue_count", Json.Int(catalog.issues.len())),
+        ("catalog_entry_count", Json.Int(catalog.entries.len())),
+        ("changed_entry_count", Json.Int(changed.len())),
+        ("changed_entries", Json.List(rows)),
+        ("issues", Json.List(faults)),
+        ("scan_matrix", Json.List(scan_targets(changed))),
+    ]))
+}
+
+pub fn contribution_validate(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { Usage, Unread } {
+    let options = Options.parse(words, ["--base-ref", "--readme", "--output-json"], [])?
+    if !options.operands.is_empty() { fail Usage { why: "contribution validate takes no plain arguments" } }
+    let base = options.value("--base-ref") ?? ""
+    let head = read_file(options.value("--readme") ?? "README.md")?
+    let catalog = check_catalog(head)
+    let changed: Vec<Entry> = if base.is_empty() { [] } else { changed_entries(readme_at(base)?, head) }
+    if options.value("--output-json") is .Some(path) {
+        write_report(path, contribution_report(base, now_text(), catalog, changed))?
+    }
+    if !catalog.issues.is_empty() {
+        say_faults(catalog.issues)
+        return 1
+    }
+    let ending = if changed.len() == 1 { "y" } else { "ies" }
+    say("Contribution validation passed: ${catalog.entries.len()} catalog entries, ${changed.len()} added or materially changed entr$ending.")
+    0
+}
