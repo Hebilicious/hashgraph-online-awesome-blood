@@ -21,6 +21,7 @@ assert SPEC.loader is not None
 SPEC.loader.exec_module(validate_resource_manifest)
 
 SCHEMA_PATH = ROOT / "schema" / "blood-resource-v1.0.0.schema.json"
+SCHEMA_V11_PATH = ROOT / "schema" / "blood-resource-v1.1.0.schema.json"
 EXAMPLE_PATH = ROOT / "examples" / "blood-resource.example.json"
 
 
@@ -42,9 +43,12 @@ class ResourceManifestTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        cls.schema_v11 = json.loads(SCHEMA_V11_PATH.read_text(encoding="utf-8"))
 
     def issues(self, document: object) -> list[str]:
-        return validate_resource_manifest.validate_manifest(document, self.schema)
+        version = document.get("specVersion") if isinstance(document, dict) else None
+        schema = self.schema_v11 if version == "1.1.0" else self.schema
+        return validate_resource_manifest.validate_manifest(document, schema)
 
     def test_example_manifest_is_valid(self) -> None:
         self.assertEqual(self.issues(load_example()), [])
@@ -100,6 +104,10 @@ class ResourceManifestTests(unittest.TestCase):
         self.assertNotIn("ownerVerified", properties)
         self.assertNotIn("rank", properties)
         self.assertEqual(self.schema.get("$id"), "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.0.0.schema.json")
+        self.assertEqual(self.schema_v11.get("$id"), "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.1.0.schema.json")
+        self.assertIs(self.schema_v11.get("additionalProperties"), False)
+        for field in ("trustScore", "scanVerdict", "ownerVerified", "rank"):
+            self.assertNotIn(field, set(self.schema_v11.get("properties", {})))
 
     def test_schema_limits_match_catalog_text_limits(self) -> None:
         properties = self.schema["properties"]
@@ -208,6 +216,59 @@ class ResourceManifestTests(unittest.TestCase):
         candidate = minimal_manifest()
         candidate["usage"] = {"commands": [{"label": "Install", "command": "blood pkg add example\nblood test"}]}
         self.assertTrue(any("command" in issue for issue in self.issues(candidate)))
+
+
+    def v11_manifest(self) -> dict[str, object]:
+        candidate = minimal_manifest()
+        candidate["specVersion"] = "1.1.0"
+        return candidate
+
+    def test_v11_icon_and_screenshots_are_accepted(self) -> None:
+        candidate = self.v11_manifest()
+        candidate["icon"] = "https://raw.githubusercontent.com/example/minimal-package/main/assets/icon.svg"
+        candidate["screenshots"] = [
+            {
+                "url": "https://raw.githubusercontent.com/example/minimal-package/main/assets/shot.png",
+                "alt": "Terminal output of the package running its example command.",
+            }
+        ]
+        self.assertEqual(self.issues(candidate), [])
+
+    def test_icon_extension_must_be_renderable(self) -> None:
+        candidate = self.v11_manifest()
+        candidate["icon"] = "https://example.com/assets/icon"
+        self.assertTrue(any("$.icon" in issue and "extension" in issue.lower() or ".svg" in issue for issue in self.issues(candidate)))
+
+    def test_media_urls_allow_raw_hosts_but_still_require_https(self) -> None:
+        candidate = self.v11_manifest()
+        candidate["icon"] = "http://raw.githubusercontent.com/example/minimal-package/main/icon.svg"
+        self.assertTrue(any("HTTPS" in issue for issue in self.issues(candidate)))
+
+        candidate = self.v11_manifest()
+        candidate["icon"] = "https://raw.githubusercontent.com/example/minimal-package/main/icon.svg"
+        self.assertEqual([issue for issue in self.issues(candidate) if "$.icon" in issue], [])
+
+    def test_screenshot_urls_must_not_repeat(self) -> None:
+        shot = {
+            "url": "https://raw.githubusercontent.com/example/minimal-package/main/shot.png",
+            "alt": "Terminal output of the package running its example command.",
+        }
+        candidate = self.v11_manifest()
+        candidate["screenshots"] = [shot, dict(shot)]
+        self.assertTrue(any("duplicates" in issue for issue in self.issues(candidate)))
+
+    def test_v10_manifest_rejects_media_fields_under_v10_schema(self) -> None:
+        candidate = minimal_manifest()
+        candidate["icon"] = "https://raw.githubusercontent.com/example/minimal-package/main/icon.svg"
+        self.assertTrue(any("Additional properties" in issue for issue in self.issues(candidate)))
+
+    def test_cli_selects_schema_by_spec_version(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "blood-resource.json"
+            path.write_text(json.dumps(load_example()), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(validate_resource_manifest.main([str(path)]), 0)
+
 
 
 if __name__ == "__main__":
