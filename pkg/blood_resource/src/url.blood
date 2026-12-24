@@ -1,0 +1,237 @@
+/// Offline URL policy for resource links: canonical HTTPS pages, no tracking, no
+/// shorteners, no mirrors and no bare addresses. Nothing here opens a connection.
+namespace blood_resource
+
+/// The parts of a URL, split but not decoded.
+@derive(Eq)
+pub struct UrlParts {
+    pub scheme: str,
+    pub userinfo: Option<str>,
+    pub host: str,
+    pub path: str,
+    pub query: str,
+}
+
+pub struct UrlInvalid { pub why: str }
+
+priv fn scheme_end(url: str) -> Option<u64> {
+    let i = 0u64
+    while i < url.len() {
+        let b = url.byte(i)
+        if b == ':' { return if i > 0 { .Some(i) } else { .None } }
+        let ok = std.text.is_ascii_alpha(b)
+            || (i > 0 && (std.text.is_ascii_digit(b) || b == '+' || b == '-' || b == '.'))
+        if !ok { return .None }
+        i = i + 1
+    }
+    .None
+}
+
+priv fn cut_first(s: str, mark: str) -> (str, Option<str>) {
+    match try s.find(mark) {
+        .Ok(at) => (s[..at].clone(), .Some(s[at + mark.len()..].clone())),
+        .Err(_) => (s.clone(), .None),
+    }
+}
+
+/// Splits `url` into parts. Fails only on an address in broken brackets.
+pub fn split_url(url: str) -> UrlParts fails { UrlInvalid } {
+    // Tabs and line breaks are dropped the way browsers drop them, so a link cannot
+    // hide its real host behind one.
+    let clean = std.text.with_capacity(url.len())
+    for c in url.chars() {
+        if c != 9 && c != 10 && c != 13 { clean.push_scalar(c) }
+    }
+    let start = 0u64
+    while start < clean.len() && clean.byte(start) <= 32 { start = start + 1 }
+    let rest = clean[start..].clone()
+    let scheme = ""
+    if scheme_end(rest) is .Some(at) {
+        scheme = std.text.ascii_lower_str(rest[..at].clone())
+        rest = rest[at + 1..].clone()
+    }
+    let netloc = ""
+    if rest.starts_with("//") {
+        let end = 2u64
+        while end < rest.len() {
+            let b = rest.byte(end)
+            if b == '/' || b == '?' || b == '#' { break }
+            end = end + 1
+        }
+        netloc = rest[2..end].clone()
+        rest = rest[end..].clone()
+        if netloc.contains("[") != netloc.contains("]") {
+            fail UrlInvalid { why: "Invalid IPv6 URL" }
+        }
+    }
+    let (before_fragment, _fragment) = cut_first(rest, "#")
+    let (path, query) = cut_first(before_fragment, "?")
+    let userinfo: Option<str> = .None
+    let hostport = netloc.clone()
+    if (try std.text.rfind(netloc, "@")) is .Ok(at) {
+        userinfo = .Some(netloc[..at].clone())
+        hostport = netloc[at + 1..].clone()
+    }
+    let host = if hostport.starts_with("[") {
+        let (inside, _port) = cut_first(hostport[1..].clone(), "]")
+        inside
+    } else {
+        let (name, _port) = cut_first(hostport, ":")
+        name
+    }
+    UrlParts { scheme, userinfo, host: std.text.lower(host), path, query: query ?? "" }
+}
+
+priv fn trim_end_byte(s: str, b: u8) -> str {
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) == b { end = end - 1 }
+    s[..end].clone()
+}
+
+priv fn hex_value(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10) }
+    .None
+}
+
+priv fn decode_query_text(s: str) -> str {
+    let out: Vec<u8> = []
+    let i = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '+' {
+            out.push(' ')
+        } else if b == '%' && i + 2 < s.len() {
+            match (hex_value(s.byte(i + 1)), hex_value(s.byte(i + 2))) {
+                (.Some(hi), .Some(lo)) => {
+                    out.push(hi * 16 + lo)
+                    i = i + 2
+                },
+                _ => out.push(b),
+            }
+        } else {
+            out.push(b)
+        }
+        i = i + 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Decoded query parameters in order. Empty pieces are dropped, blank values kept.
+pub fn query_pairs(query: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for piece in query.split("&") {
+        if piece.is_empty() { continue }
+        let (key, value) = cut_first(piece, "=")
+        out.push((decode_query_text(key), decode_query_text(value ?? "")))
+    }
+    out
+}
+
+/// `url` reduced to a form in which two spellings of one page compare equal.
+pub fn normalize_url(url: str) -> str {
+    let parts = match try split_url(strip(url)) {
+        .Ok(p) => p,
+        .Err(_) => return strip(url),
+    }
+    let host = trim_end_byte(parts.host, '.')
+    let path = trim_end_byte(parts.path, '/')
+    if path.is_empty() { path = "/" }
+    if host == "github.com" && path.ends_with(".git") {
+        path = path[..path.len() - 4].clone()
+    }
+    let pairs: Vec<str> = []
+    for p in query_pairs(parts.query) { pairs.push("${p.0}=${p.1}") }
+    pairs.sort()
+    let out = "${parts.scheme}://$host$path"
+    if !pairs.is_empty() {
+        out.push("?")
+        out.push(std.text.join(pairs, "&"))
+    }
+    out
+}
+
+/// True for anything a resolver would read as an address: dotted IPv4, IPv6, and the
+/// decimal, octal and hexadecimal spellings browsers also accept.
+pub fn is_ip_host(host: str) -> bool {
+    if host.contains(":") { return true }
+    let last = host.clone()
+    if (try std.text.rfind(host, ".")) is .Ok(at) { last = host[at + 1..].clone() }
+    if last.is_empty() { return false }
+    let digits = true
+    for i in 0..last.len() {
+        if !std.text.is_ascii_digit(last.byte(i)) { digits = false }
+    }
+    if digits { return true }
+    if !last.starts_with("0x") { return false }
+    for i in 2..last.len() {
+        if !std.text.is_ascii_hexdigit(last.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn is_shortener(host: str) -> bool {
+    host == "bit.ly" || host == "buff.ly" || host == "cutt.ly" || host == "goo.gl"
+        || host == "is.gd" || host == "ow.ly" || host == "rebrand.ly" || host == "t.co"
+        || host == "tiny.cc" || host == "tinyurl.com"
+}
+
+priv fn is_tracking_key(key: str) -> bool {
+    key.starts_with("utm_") || key == "fbclid" || key == "gclid" || key == "mc_cid"
+        || key == "mc_eid" || key == "ref_src"
+}
+
+priv fn is_mirror_host(host: str) -> bool {
+    host == "www.github.com" || host == "gist.github.com" || host == "raw.githubusercontent.com"
+        || host == "codeload.github.com" || host == "objects.githubusercontent.com"
+}
+
+/// The one message that does not apply to icons and screenshots.
+pub const MIRROR_HOST_MESSAGE: str =
+    "use the canonical github.com resource page rather than a GitHub mirror, gist, raw, or download host"
+
+/// Every way `url` breaks the link policy. Empty means the URL is acceptable.
+pub fn validate_url(url: str) -> Vec<str> {
+    if has_control(url) { return ["URL contains control characters"] }
+    let parts = match try split_url(url) {
+        .Ok(p) => p,
+        .Err(e) => return ["URL cannot be parsed: ${e.why}"],
+    }
+    let errors: Vec<str> = []
+    if parts.scheme != "https" { errors.push("URL must use HTTPS") }
+    if parts.userinfo is .Some(info) && info != "" && info != ":" {
+        errors.push("URL must not contain credentials")
+    }
+    let host = trim_end_byte(parts.host, '.')
+    if host.is_empty() {
+        errors.push("URL must include a host")
+    } else {
+        if is_ip_host(host) { errors.push("URL must use a domain name, not an IP address") }
+        if is_shortener(host) {
+            errors.push("URL shorteners are not allowed; use the canonical destination")
+        }
+    }
+    for pair in query_pairs(parts.query) {
+        if is_tracking_key(std.text.lower(pair.0)) {
+            errors.push("tracking query parameter `${pair.0}` is not allowed")
+        }
+    }
+    if is_mirror_host(host) { errors.push(MIRROR_HOST_MESSAGE.clone()) }
+    if host == "github.com" || host == "www.github.com" {
+        let steps: Vec<str> = []
+        for step in std.text.lower(parts.path).split("/") {
+            if !step.is_empty() { steps.push(step.clone()) }
+        }
+        if steps.len() >= 2 && steps[0] == "jkindrix" && steps[1] == "blood" {
+            errors.push("jkindrix/blood is an unrelated project and is outside this catalog's scope")
+        }
+        if steps.len() >= 4 && steps[0] == "anomalyco" && steps[1] == "blood"
+            && (steps[2] == "blob" || steps[2] == "tree") && steps[3] == "main" {
+            errors.push(
+                "deep links into anomalyco/blood must use the canonical `dev` branch, not stale `main` content",
+            )
+        }
+    }
+    errors
+}

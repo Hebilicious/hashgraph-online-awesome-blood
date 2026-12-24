@@ -1,0 +1,10 @@
+/// The `blood-resource.json` specification: schemas, URL policy and manifest rules.
+/// Reads no files, uses no network and never looks inside a manifest's own project.
+Package {
+    name: "blood_resource"
+    version: "1.1.0"
+    src: "src"
+    deps: [
+        Dep { name: "regex", source: .Blood }
+    ]
+}

@@ -11,6 +11,11 @@ on:
       - "CONTRIBUTING.md"
       - "scripts/**"
       - "tests/**"
+      - "cmd/**"
+      - "pkg/**"
+      - "workspace.blood"
+      - "package.lock"
+      - ".github/actions/**"
       - "requirements-dev.txt"
       - ".python-version"
       - ".github/workflows/**"
@@ -26,6 +31,11 @@ on:
       - "CONTRIBUTING.md"
       - "scripts/**"
       - "tests/**"
+      - "cmd/**"
+      - "pkg/**"
+      - "workspace.blood"
+      - "package.lock"
+      - ".github/actions/**"
       - "requirements-dev.txt"
       - ".python-version"
       - ".github/workflows/**"
@@ -93,3 +103,30 @@ jobs:
           else
             python3 scripts/validate-contribution.py --output-json "$REPORT_FILE"
           fi
+
+  blood:
+    name: Blood tools
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Blood
+        uses: ./.github/actions/setup-blood
+
+      - name: Fetch locked dependencies
+        run: blood pkg fetch
+
+      - name: Type-check
+        run: blood check --all-errors
+
+      - name: Test
+        run: blood test --release
+
+      - name: Build
+        run: blood build awesome_blood.main -o "$RUNNER_TEMP/awesome_blood"
+
+      - name: Validate resource manifest example
+        run: '"$RUNNER_TEMP/awesome_blood" manifest validate examples/blood-resource.example.json'

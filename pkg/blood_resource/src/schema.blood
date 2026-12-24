@@ -1,0 +1,426 @@
+/// A JSON Schema checker for exactly the keywords the published schemas use. Any other
+/// keyword is an error, so a schema edit can never be silently ignored.
+namespace blood_resource
+
+/// One step from a document's root to a value inside it.
+@derive(Eq)
+pub enum Step {
+    Key { name: str },
+    Index { at: u64 },
+}
+
+/// One problem found in a document.
+pub struct Issue {
+    pub path: Vec<Step>,
+    pub message: str,
+}
+
+/// `$.links[2].url` for the given steps. A key that is not a plain identifier is quoted.
+pub fn render_path(path: Vec<Step>) -> str {
+    let out = "$"
+    for step in path {
+        match step {
+            .Index { at } => out.push("[$at]"),
+            .Key { name } => if is_identifier(name) {
+                out.push(".")
+                out.push(name)
+            } else {
+                out.push("[")
+                out.push(quoted(name))
+                out.push("]")
+            },
+        }
+    }
+    out
+}
+
+priv fn is_identifier(name: str) -> bool {
+    if name.is_empty() || std.text.is_ascii_digit(name.byte(0)) { return false }
+    let i = 0u64
+    while i < name.len() {
+        let b = name.byte(i)
+        if b != '_' && !std.text.is_ascii_alnum(b) { return false }
+        i = i + 1
+    }
+    true
+}
+
+pub fn Issue.text(issue: Issue) -> str {
+    "${render_path(issue.path)}: ${issue.message}"
+}
+
+/// The schema itself is unusable.
+pub struct SchemaRefused { pub why: str }
+
+pub struct Pattern {
+    source: str,
+    matcher: regex.Matcher,
+}
+
+pub struct Property {
+    name: str,
+    schema: Schema,
+}
+
+/// A schema ready to check documents.
+pub struct Schema {
+    kind: Option<str> = .None,
+    constant: Option<std.json.Value> = .None,
+    allowed: Option<Vec<std.json.Value>> = .None,
+    pattern: Option<Pattern> = .None,
+    min_length: Option<u64> = .None,
+    max_length: Option<u64> = .None,
+    min_items: Option<u64> = .None,
+    max_items: Option<u64> = .None,
+    min_properties: Option<u64> = .None,
+    minimum: Option<f64> = .None,
+    unique_items: bool = false,
+    required: Vec<str> = [],
+    closed: bool = false,
+    properties: Vec<Property> = [],
+    items: Option<Box<Schema>> = .None,
+}
+
+/// Rewrites the `\uXXXX` escapes JSON Schema patterns use as `\x{XXXX}`.
+pub fn portable_pattern(source: str) -> str {
+    let out = std.text.with_capacity(source.len() + 16)
+    let i = 0u64
+    while i < source.len() {
+        let d = std.text.decode_char(source, i)
+        if d.c == 92 && i + 5 < source.len() && source.byte(i + 1) == 'u' {
+            out.push("\\x{")
+            out.push(source[i + 2..i + 6])
+            out.push("}")
+            i = i + 6
+        } else if d.c == 92 && i + 1 < source.len() {
+            let next = std.text.decode_char(source, i + 1)
+            out.push("\\")
+            out.push_scalar(next.c)
+            i = i + 1 + next.len
+        } else {
+            out.push_scalar(d.c)
+            i = i + d.len
+        }
+    }
+    out
+}
+
+priv fn compile_pattern(source: str) -> Pattern fails { SchemaRefused } {
+    match try regex.Matcher.compile(portable_pattern(source), regex.CompileOptions {}) {
+        .Ok(matcher) => Pattern { source: source.clone(), matcher: move matcher },
+        .Err(e) => fail SchemaRefused { why: "pattern ${quoted(source)} is not supported: ${e.why}" },
+    }
+}
+
+priv fn want_count(key: str, value: std.json.Value) -> u64 fails { SchemaRefused } {
+    match value.as_u64() {
+        .Some(n) => n,
+        .None => fail SchemaRefused { why: "`$key` must be a whole number" },
+    }
+}
+
+priv fn want_flag(key: str, value: std.json.Value) -> bool fails { SchemaRefused } {
+    match value.as_bool() {
+        .Some(b) => b,
+        .None => fail SchemaRefused { why: "`$key` must be true or false" },
+    }
+}
+
+priv fn want_str(key: str, value: std.json.Value) -> str fails { SchemaRefused } {
+    match value.as_str() {
+        .Some(s) => s,
+        .None => fail SchemaRefused { why: "`$key` must be a string" },
+    }
+}
+
+/// Reads a schema. Fails on any keyword outside the supported set.
+pub fn Schema.from_value(value: std.json.Value) -> Schema fails { SchemaRefused } {
+    let .Object { keys, values } = value else {
+        fail SchemaRefused { why: "a schema must be a JSON object" }
+    }
+    let out = Schema {}
+    let i = 0u64
+    while i < keys.len() {
+        let key = keys[i].clone()
+        let item = values[i].clone()
+        i = i + 1
+        match key {
+            r"$schema" | r"$id" | "title" | "description" | "format" => {
+                let _text = want_str(key, item)?
+            },
+            "type" => {
+                let name = want_str(key, item)?
+                match name {
+                    "object" | "array" | "string" | "integer" | "number" | "boolean" | "null" => (),
+                    _ => fail SchemaRefused { why: "unknown type ${quoted(name)}" },
+                }
+                out.kind = .Some(name)
+            },
+            "const" => out.constant = .Some(item),
+            "enum" => match item {
+                .List { items } => out.allowed = .Some([items[n].clone() for n in 0..items.len()]),
+                _ => fail SchemaRefused { why: "`enum` must be a list" },
+            },
+            "pattern" => out.pattern = .Some(compile_pattern(want_str(key, item)?)?),
+            "minLength" => out.min_length = .Some(want_count(key, item)?),
+            "maxLength" => out.max_length = .Some(want_count(key, item)?),
+            "minItems" => out.min_items = .Some(want_count(key, item)?),
+            "maxItems" => out.max_items = .Some(want_count(key, item)?),
+            "minProperties" => out.min_properties = .Some(want_count(key, item)?),
+            "minimum" => match item.as_f64() {
+                .Some(n) => out.minimum = .Some(n),
+                .None => fail SchemaRefused { why: "`minimum` must be a number" },
+            },
+            "uniqueItems" => out.unique_items = want_flag(key, item)?,
+            "additionalProperties" => {
+                if want_flag(key, item)? {
+                    fail SchemaRefused { why: "`additionalProperties` is only supported as false" }
+                }
+                out.closed = true
+            },
+            "required" => match item {
+                .List { items } => for n in 0..items.len() { out.required.push(want_str(key, items[n])?) },
+                _ => fail SchemaRefused { why: "`required` must be a list" },
+            },
+            "items" => out.items = .Some(Box.new(Schema.from_value(item)?)),
+            "properties" => match item {
+                .Object { keys: names, values: schemas } => {
+                    let n = 0u64
+                    while n < names.len() {
+                        out.properties.push(Property {
+                            name: names[n].clone(),
+                            schema: Schema.from_value(schemas[n])?,
+                        })
+                        n = n + 1
+                    }
+                },
+                _ => fail SchemaRefused { why: "`properties` must be an object" },
+            },
+            _ => fail SchemaRefused { why: "unsupported schema keyword ${quoted(key)}" },
+        }
+    }
+    out
+}
+
+/// Reads a schema from its JSON text.
+pub fn Schema.parse(text: str) -> Schema fails { SchemaRefused } {
+    match try std.json.Value.parse(text) {
+        .Ok(value) => Schema.from_value(value)?,
+        .Err(e) => fail SchemaRefused { why: "the schema is not valid JSON: ${e.format()}" },
+    }
+}
+
+priv fn is_integral(n: std.json.Number) -> bool {
+    if !n.text.contains(".") && !n.text.contains("e") && !n.text.contains("E") { return true }
+    match (std.json.Value.Number { value: n.clone() }).as_f64() {
+        .Some(f) => f == f.floor(),
+        .None => false,
+    }
+}
+
+priv fn is_kind(value: std.json.Value, kind: str) -> bool {
+    match value {
+        .Null => kind == "null",
+        .Bool { value: _ } => kind == "boolean",
+        .Number { value: n } => kind == "number" || (kind == "integer" && is_integral(n)),
+        .Str { value: _ } => kind == "string",
+        .List { items: _ } => kind == "array",
+        .Object { keys: _, values: _ } => kind == "object",
+    }
+}
+
+/// Equality as JSON Schema defines it: `1` equals `1.0`, member order does not count.
+pub fn same_value(a: std.json.Value, b: std.json.Value) -> bool {
+    match (a, b) {
+        (.Number { value: _ }, .Number { value: _ }) => a == b || a.as_f64() == b.as_f64(),
+        (.List { items: xs }, .List { items: ys }) => {
+            if xs.len() != ys.len() { return false }
+            for i in 0..xs.len() {
+                if !same_value(xs[i], ys[i]) { return false }
+            }
+            true
+        },
+        (.Object { keys, values: _ }, .Object { keys: other, values: _ }) => {
+            for n in 0..keys.len() {
+                let k = keys[n].clone()
+                let .Some(x) = a.get_view(k) else { return false }
+                let .Some(y) = b.get_view(k) else { return false }
+                if !same_value(x, y) { return false }
+            }
+            for n in 0..other.len() {
+                if a.get_view(other[n]).is_none() { return false }
+            }
+            true
+        },
+        _ => a == b,
+    }
+}
+
+const SHOWN_LIMIT: u64 = 200
+
+/// A value as it appears in a message: quoted, with long values cut.
+priv fn shown(value: std.json.Value) -> str {
+    let text = match value {
+        .Str { value: s } => quoted(s),
+        _ => quoted_inner(value.encode()),
+    }
+    if char_count(text) <= SHOWN_LIMIT { return text }
+    let out = ""
+    let n = 0u64
+    for c in text.chars() {
+        if n == SHOWN_LIMIT { break }
+        out.push_scalar(c)
+        n = n + 1
+    }
+    out.push("...")
+    out
+}
+
+priv fn quoted_inner(text: str) -> str {
+    if !has_control(text) { return text.clone() }
+    quoted(text)
+}
+
+priv fn note(mut out: Vec<Issue>, path: Vec<Step>, move message: str) {
+    out.push(Issue { path: path.clone(), message: move message })
+}
+
+priv fn check_text(schema: Schema, s: str, value: std.json.Value, path: Vec<Step>, mut out: Vec<Issue>) {
+    if schema.pattern is .Some(p) {
+        if regex.find(p.matcher, s).is_none() {
+            note(mut out, path, "${shown(value)} does not match ${quoted(p.source)}")
+        }
+    }
+    let n = char_count(s)
+    if schema.min_length is .Some(least) && n < least {
+        note(mut out, path, "${shown(value)} ${if least == 1 { "should be non-empty" } else { "is too short" }}")
+    }
+    if schema.max_length is .Some(most) && n > most {
+        note(mut out, path, "${shown(value)} is too long")
+    }
+}
+
+priv fn check_list(
+    schema: Schema,
+    items: [std.json.Value],
+    value: std.json.Value,
+    path: Vec<Step>,
+    mut out: Vec<Issue>,
+) {
+    if schema.min_items is .Some(least) && items.len() < least {
+        note(mut out, path, "${shown(value)} ${if least == 1 { "should be non-empty" } else { "is too short" }}")
+    }
+    let too_long = false
+    if schema.max_items is .Some(most) && items.len() > most {
+        too_long = true
+        note(mut out, path, "${shown(value)} is too long")
+    }
+    // Comparing every pair is only bounded when the list already is.
+    if schema.unique_items && !too_long && has_repeat(items) {
+        note(mut out, path, "${shown(value)} has non-unique elements")
+    }
+    if schema.items is .Some(inner) {
+        for i in 0..items.len() {
+            let at = path.clone()
+            at.push(.Index { at: i })
+            check_value(inner.view(), items[i], at, mut out)
+        }
+    }
+}
+
+priv fn has_repeat(items: [std.json.Value]) -> bool {
+    for i in 0..items.len() {
+        for j in 0..i {
+            if same_value(items[i], items[j]) { return true }
+        }
+    }
+    false
+}
+
+priv fn check_object(schema: Schema, keys: [str], value: std.json.Value, path: Vec<Step>, mut out: Vec<Issue>) {
+    if schema.min_properties is .Some(least) && keys.len() < least {
+        let why = if least == 1 { "should be non-empty" } else { "does not have enough properties" }
+        note(mut out, path, "${shown(value)} $why")
+    }
+    for name in schema.required {
+        if value.get_view(name).is_none() { note(mut out, path, "${quoted(name)} is a required property") }
+    }
+    if schema.closed {
+        let extra: Vec<str> = []
+        for key in keys {
+            let known = false
+            for p in schema.properties {
+                if p.name == key { known = true }
+            }
+            if !known && !extra.contains(quoted(key)) { extra.push(quoted(key)) }
+        }
+        if !extra.is_empty() {
+            let verb = if extra.len() == 1 { "was" } else { "were" }
+            note(mut out, path, "Additional properties are not allowed (${std.text.join(extra, ", ")} $verb unexpected)")
+        }
+    }
+    for p in schema.properties {
+        if value.get_view(p.name) is .Some(inner) {
+            let at = path.clone()
+            at.push(.Key { name: p.name.clone() })
+            check_value(p.schema, inner, at, mut out)
+        }
+    }
+}
+
+priv fn check_value(schema: Schema, value: std.json.Value, path: Vec<Step>, mut out: Vec<Issue>) {
+    if schema.kind is .Some(kind) && !is_kind(value, kind) {
+        note(mut out, path, "${shown(value)} is not of type ${quoted(kind)}")
+    }
+    if schema.constant is .Some(want) && !same_value(value, want) {
+        note(mut out, path, "${shown(want)} was expected")
+    }
+    if schema.allowed is .Some(allowed) {
+        let found = false
+        for option in allowed {
+            if same_value(value, option) { found = true }
+        }
+        if !found {
+            let names: Vec<str> = [shown(v) for v in allowed]
+            note(mut out, path, "${shown(value)} is not one of [${std.text.join(names, ", ")}]")
+        }
+    }
+    match value {
+        .Str { value: s } => check_text(schema, s, value, path, mut out),
+        .List { items } => check_list(schema, std.buf.view_of(items), value, path, mut out),
+        .Object { keys, values: _ } => check_object(schema, std.buf.view_of(keys), value, path, mut out),
+        .Number { value: _ } => if schema.minimum is .Some(least) && value.as_f64() is .Some(n) && n < least {
+            note(mut out, path, "${shown(value)} is less than the minimum of $least")
+        },
+        _ => (),
+    }
+}
+
+priv fn step_order(a: Step, b: Step) -> Ordering {
+    match (a, b) {
+        (.Index { at: x }, .Index { at: y }) => x.cmp(y),
+        (.Key { name: x }, .Key { name: y }) => x.cmp(y),
+        (.Index { at: _ }, _) => .Less,
+        _ => .Greater,
+    }
+}
+
+priv fn issue_order(a: Issue, b: Issue) -> Ordering {
+    let i = 0u64
+    while i < a.path.len() && i < b.path.len() {
+        let o = step_order(a.path[i], b.path[i])
+        if !(o is .Equal) { return o }
+        i = i + 1
+    }
+    let o = a.path.len().cmp(b.path.len())
+    if !(o is .Equal) { return o }
+    a.message.cmp(b.message)
+}
+
+/// Every way `value` breaks the schema, ordered by position and then by message.
+pub fn Schema.check(schema: Schema, value: std.json.Value) -> Vec<Issue> {
+    let out: Vec<Issue> = []
+    check_value(schema, value, [], mut out)
+    out.sort_by { (a: Issue, b: Issue) -> Ordering => issue_order(a, b) }
+    out
+}

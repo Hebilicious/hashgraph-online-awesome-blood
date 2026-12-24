@@ -65,7 +65,11 @@ class WorkflowTests(unittest.TestCase):
                     self.assertIn("@", uses)
                     reference = uses.rsplit("@", 1)[1]
                     self.assertRegex(reference, SHA_PIN_RE)
-            raw_uses = [line.strip() for line in text.splitlines() if line.strip().startswith("uses:")]
+            raw_uses = [
+                line.strip()
+                for line in text.splitlines()
+                if line.strip().startswith("uses:") and not line.strip().startswith("uses: ./")
+            ]
             for line in raw_uses:
                 with self.subTest(workflow=name, raw=line):
                     self.assertRegex(line, re.compile(r"@[0-9a-f]{40}\s+#\s+v[0-9]+(?:\.[0-9]+)*"))

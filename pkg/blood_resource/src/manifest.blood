@@ -1,0 +1,275 @@
+/// The rules for a `blood-resource.json` file: its schema, plus the policy a schema
+/// cannot express. The manifest is author-supplied text. Passing these checks says it is
+/// well formed, never that the resource is safe.
+namespace blood_resource
+
+pub const MIN_NAME_CHARS: u64 = 2
+pub const MAX_NAME_CHARS: u64 = 100
+pub const MIN_SUMMARY_CHARS: u64 = 20
+pub const MAX_SUMMARY_CHARS: u64 = 280
+pub const MAX_MANIFEST_BYTES: u64 = 262144
+/// The version assumed when a manifest names none, or one this package does not know.
+pub const DEFAULT_SPEC_VERSION: str = "1.1.0"
+
+/// The bytes are not a JSON document this package will read.
+pub struct Unreadable { pub why: str }
+
+/// A manifest schema and the address it is published at.
+pub struct Spec {
+    schema: Schema,
+    canonical_url: str,
+}
+
+/// Every supported version of the specification, ready to use.
+pub struct Specs {
+    v1_0: Spec,
+    v1_1: Spec,
+}
+
+/// Reads a schema document along with its published address.
+pub fn Spec.parse(text: str) -> Spec fails { SchemaRefused } {
+    let value = match try std.json.Value.parse(text) {
+        .Ok(v) => v,
+        .Err(e) => fail SchemaRefused { why: "the schema is not valid JSON: ${e.format()}" },
+    }
+    let url = SCHEMA_URL_V1_1.clone()
+    if value.get_view(r"$id") is .Some(id) && id.as_str() is .Some(s) { url = s }
+    Spec { schema: Schema.from_value(value)?, canonical_url: url }
+}
+
+/// Loads the schemas that ship inside this package.
+pub fn Specs.load() -> Specs fails { SchemaRefused } {
+    Specs { v1_0: Spec.parse(SCHEMA_V1_0)?, v1_1: Spec.parse(SCHEMA_V1_1)? }
+}
+
+/// Reads JSON the way the specification requires: bounded size, UTF-8, no byte-order mark.
+pub fn read_document(bytes: [u8]) -> std.json.Value fails { Unreadable } {
+    if bytes.len > MAX_MANIFEST_BYTES {
+        fail Unreadable { why: "manifest exceeds $MAX_MANIFEST_BYTES bytes" }
+    }
+    if bytes.len >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+        fail Unreadable { why: "manifest must be UTF-8 without a byte-order mark" }
+    }
+    let text = match try std.text.from_utf8_slice(bytes) {
+        .Ok(t) => t,
+        .Err(_) => fail Unreadable { why: "manifest must be UTF-8" },
+    }
+    match try std.json.Value.parse(text) {
+        .Ok(v) => v,
+        .Err(e) => {
+            let at = e.location(bytes)
+            fail Unreadable { why: "invalid JSON at line ${at.line}, column ${at.column}" }
+        },
+    }
+}
+
+/// The value of `specVersion`, when it is a string.
+pub fn spec_version(document: std.json.Value) -> Option<str> {
+    text_at(document, "specVersion")
+}
+
+/// Checks a manifest against the specification version it declares.
+pub fn Specs.check(specs: Specs, document: std.json.Value) -> Vec<str> {
+    match spec_version(document) ?? "" {
+        "1.0.0" => specs.v1_0.check(document),
+        _ => specs.v1_1.check(document),
+    }
+}
+
+/// Every problem in `document`, schema problems first. Empty means it is valid.
+pub fn Spec.check(spec: Spec, document: std.json.Value) -> Vec<str> {
+    let issues: Vec<str> = [i.text() for i in spec.schema.check(document)]
+    if !document.is_object() { return issues }
+    if text_at(document, r"$schema") is .Some(url) && url != spec.canonical_url {
+        issues.push(r"$['$schema']: must be the canonical schema URL for the manifest version when present")
+    }
+    check_spacing(document, "$", mut issues)
+    check_words(document, mut issues)
+    check_links(document, mut issues)
+    check_versions(document, mut issues)
+    check_maintainers(document, mut issues)
+    check_commands(document, mut issues)
+    check_media(document, mut issues)
+    issues
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> Option<str> {
+    match v.get_view(key) {
+        .Some(inner) => inner.as_str(),
+        .None => .None,
+    }
+}
+
+/// The members of the list at `key`, or nothing when it is missing or not a list.
+priv fn list_at(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    match v.get_view(key) {
+        .Some(inner) => match inner {
+            .List { items } => [items[i].clone() for i in 0..items.len()],
+            _ => [],
+        },
+        .None => [],
+    }
+}
+
+priv fn check_spacing(value: std.json.Value, path: str, mut issues: Vec<str>) {
+    match value {
+        .Str { value: s } => if strip(s) != s {
+            issues.push("$path: must not have surrounding whitespace")
+        },
+        .List { items } => for i in 0..items.len() { check_spacing(items[i], "$path[$i]", mut issues) },
+        .Object { keys, values } => for i in 0..keys.len() {
+            let name = keys[i].clone()
+            let inner = if is_identifier(name) { "$path.$name" } else { "$path[${quoted(name)}]" }
+            check_spacing(values[i], inner, mut issues)
+        },
+        _ => (),
+    }
+}
+
+priv fn check_words(document: std.json.Value, mut issues: Vec<str>) {
+    if text_at(document, "name") is .Some(name) {
+        let n = char_count(name)
+        if n < MIN_NAME_CHARS || n > MAX_NAME_CHARS {
+            issues.push("$$.name: must be $MIN_NAME_CHARS-$MAX_NAME_CHARS characters")
+        }
+    }
+    if text_at(document, "summary") is .Some(summary) {
+        let n = char_count(summary)
+        if n < MIN_SUMMARY_CHARS || n > MAX_SUMMARY_CHARS {
+            issues.push("$$.summary: must be $MIN_SUMMARY_CHARS-$MAX_SUMMARY_CHARS characters")
+        }
+        if !summary.ends_with(".") { issues.push("$$.summary: must end with a period") }
+        if has_sentence_break(summary) { issues.push("$$.summary: must be a single sentence") }
+    }
+}
+
+priv fn add_url(prefix: str, url: Option<str>, mut issues: Vec<str>) {
+    if url is .Some(u) {
+        for why in validate_url(u) { issues.push("$prefix: $why") }
+    }
+}
+
+/// Reports each URL in `items` that names the same page as an earlier one.
+priv fn note_repeat(field: str, index: u64, url: str, mut seen: Vec<(str, u64)>, mut issues: Vec<str>) {
+    let key = normalize_url(url).clone()
+    for s in seen {
+        if s.0 == key {
+            issues.push("$$.$field[$index].url: duplicates $$.$field[${s.1}].url")
+            return
+        }
+    }
+    seen.push((key, index))
+}
+
+priv fn check_links(document: std.json.Value, mut issues: Vec<str>) {
+    add_url("$$.url", text_at(document, "url"), mut issues)
+    add_url("$$.homepage", text_at(document, "homepage"), mut issues)
+    add_url("$$.documentation", text_at(document, "documentation"), mut issues)
+    if document.get_view("repository") is .Some(repo) {
+        add_url("$$.repository.url", text_at(repo, "url"), mut issues)
+    }
+    let seen: Vec<(str, u64)> = []
+    let links = list_at(document, "links")
+    for i in 0..links.len() {
+        let url = text_at(links[i], "url")
+        add_url("$$.links[$i].url", url, mut issues)
+        if url is .Some(u) { note_repeat("links", i, u, mut seen, mut issues) }
+    }
+}
+
+priv fn check_versions(document: std.json.Value, mut issues: Vec<str>) {
+    let .Some(blood) = document.get_view("blood") else { return }
+    let .Some(low) = text_at(blood, "minVersion") else { return }
+    let .Some(high) = text_at(blood, "maxVersion") else { return }
+    let .Some(a) = Version.parse(low) else { return }
+    let .Some(b) = Version.parse(high) else { return }
+    if a.order(b) is .Greater {
+        issues.push("$$.blood.minVersion: must not be greater than $$.blood.maxVersion")
+    }
+}
+
+/// Whether `login` is a GitHub account name: 1 to 39 letters, digits and single inner
+/// hyphens, with an optional `[bot]` ending.
+pub fn is_github_login(login: str) -> bool {
+    let name = if login.ends_with("[bot]") { login[..login.len() - 5].clone() } else { login.clone() }
+    if name.is_empty() || name.len() > 39 { return false }
+    let after_hyphen = true
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b == '-' {
+            if after_hyphen { return false }
+            after_hyphen = true
+        } else if std.text.is_ascii_alnum(b) {
+            after_hyphen = false
+        } else {
+            return false
+        }
+    }
+    !after_hyphen
+}
+
+priv fn check_maintainers(document: std.json.Value, mut issues: Vec<str>) {
+    let seen: Vec<(str, u64)> = []
+    let people = list_at(document, "maintainers")
+    for i in 0..people.len() {
+        let .Some(login) = text_at(people[i], "github") else { continue }
+        if !is_github_login(login) {
+            issues.push("$$.maintainers[$i].github: must be a valid GitHub login")
+            continue
+        }
+        let key = std.text.lower(login)
+        let first: Option<u64> = .None
+        for s in seen {
+            if s.0 == key { first = .Some(s.1) }
+        }
+        match first {
+            .Some(n) => issues.push("$$.maintainers[$i].github: duplicates $$.maintainers[$n].github"),
+            .None => seen.push((key, i)),
+        }
+    }
+}
+
+priv fn check_commands(document: std.json.Value, mut issues: Vec<str>) {
+    let .Some(usage) = document.get_view("usage") else { return }
+    let commands = list_at(usage, "commands")
+    for i in 0..commands.len() {
+        let .Some(command) = text_at(commands[i], "command") else { continue }
+        if command.starts_with("$$ ") || command.starts_with("> ") {
+            issues.push("$$.usage.commands[$i].command: omit the shell prompt from copyable commands")
+        }
+    }
+}
+
+/// Images may live on raw content hosts, which resource links may not.
+priv fn add_image(prefix: str, url: str, kind: str, endings: Vec<str>, mut issues: Vec<str>) {
+    for why in validate_url(url) {
+        if why != MIRROR_HOST_MESSAGE { issues.push("$prefix: $why") }
+    }
+    let (before_query, _query) = cut_first(url, "?")
+    let (path, _fragment) = cut_first(before_query, "#")
+    let lowered = std.text.lower(path)
+    for ending in endings {
+        if lowered.ends_with(ending) { return }
+    }
+    let names = std.text.join(endings, ", ")
+    issues.push("$prefix: $kind URL should end with one of $names so consumers can render it directly")
+}
+
+priv fn check_media(document: std.json.Value, mut issues: Vec<str>) {
+    if text_at(document, "icon") is .Some(icon) {
+        add_image("$$.icon", icon, "icon", [".svg", ".png", ".webp"], mut issues)
+    }
+    let seen: Vec<(str, u64)> = []
+    let shots = list_at(document, "screenshots")
+    for i in 0..shots.len() {
+        let .Some(url) = text_at(shots[i], "url") else { continue }
+        add_image(
+            "$$.screenshots[$i].url",
+            url,
+            "screenshot",
+            [".png", ".webp", ".jpg", ".jpeg", ".gif", ".svg"],
+            mut issues,
+        )
+        note_repeat("screenshots", i, url, mut seen, mut issues)
+    }
+}

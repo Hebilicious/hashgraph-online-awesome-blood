@@ -1,0 +1,62 @@
+name: Set up Blood
+description: >-
+  Installs one exact Blood toolchain. The archive must match a checksum committed here and
+  be listed in GitHub's signed record of that Blood release. Nothing else is downloaded.
+
+inputs:
+  token:
+    description: Read-only token used to look up the signed release record.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Blood 0.0.22
+      shell: bash
+      env:
+        BLOOD_VERSION: "0.0.22"
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64)
+            platform=linux-x86_64
+            sha256=f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b ;;
+          Linux-ARM64)
+            platform=linux-arm64
+            sha256=2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468 ;;
+          macOS-ARM64)
+            platform=macos-arm64
+            sha256=c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4 ;;
+          *)
+            echo "::error::No Blood toolchain is pinned for $RUNNER_OS-$RUNNER_ARCH"
+            exit 1 ;;
+        esac
+
+        home="$RUNNER_TEMP/blood-$BLOOD_VERSION"
+        archive="$RUNNER_TEMP/blood-$BLOOD_VERSION-$platform.tar.gz"
+        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+          --retry 3 --max-time 300 --output "$archive" \
+          "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-$platform.tar.gz"
+
+        actual="$(openssl dgst -sha256 -r "$archive" | cut -d ' ' -f 1)"
+        if [[ "$actual" != "$sha256" ]]; then
+          echo "::error::Blood $BLOOD_VERSION for $platform has checksum $actual, expected $sha256"
+          exit 1
+        fi
+        # Blood signs its releases, not its builds: this proves the file belongs to the
+        # release and was not replaced later. It says nothing about how it was built.
+        gh release verify-asset "v$BLOOD_VERSION" "$archive" --repo anomalyco/blood
+
+        mkdir -p "$home"
+        tar -xzf "$archive" -C "$home"
+        rm -f "$archive"
+        blood="$(find "$home" -maxdepth 2 -type f -name blood -perm -u+x | head -n 1)"
+        if [[ -z "$blood" ]]; then
+          echo "::error::The Blood archive holds no blood program"
+          exit 1
+        fi
+        # The exact version above is the only one this job may use.
+        echo "BLOOD_TOOLCHAIN_AUTO=0" >> "$GITHUB_ENV"
+        dirname "$blood" >> "$GITHUB_PATH"
+        "$blood" --version

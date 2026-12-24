@@ -1,0 +1,189 @@
+/// The behaviour every tool that reads a manifest has to share.
+namespace blood_resource
+
+priv fn base(version: str, extra: str) -> str {
+    "{\"specVersion\":\"$version\",\"name\":\"Minimal Package\",\"kind\":\"package\",\"summary\":\"A concise factual description of the package.\",\"url\":\"https://github.com/example/minimal-package\"$extra}"
+}
+
+priv fn problems(text: str) -> Vec<str> fails { SchemaRefused, Unreadable } {
+    Specs.load()?.check(read_document(std.bytes.of_str(text))?)
+}
+
+priv fn mentions(issues: Vec<str>, words: str) -> bool {
+    for i in issues {
+        if i.contains(words) { return true }
+    }
+    false
+}
+
+/// `base` with one of its fields replaced.
+priv fn with(field: str, value: str) -> str {
+    let doc = base("1.0.0", "")
+    let key = "\"$field\":\""
+    let from = (doc.find(key) ?? 0) + key.len()
+    let to = doc.find_from("\"", from) ?? doc.len()
+    "${doc[..from]}$value${doc[to..]}"
+}
+
+test "a minimal manifest is valid under both versions" {
+    assert problems(base("1.0.0", ""))?.is_empty()
+    assert problems(base("1.1.0", ""))?.is_empty()
+}
+
+test "missing and unknown fields are refused" {
+    assert mentions(problems("{\"specVersion\":\"1.0.0\"}")?, "'name' is a required property")
+    let extra = problems(base("1.0.0", ",\"trustScore\":99"))?
+    assert extra == ["$$: Additional properties are not allowed ('trustScore' was unexpected)"]
+}
+
+test "the schemas hold no trust or verdict fields" {
+    for text in [SCHEMA_V1_0, SCHEMA_V1_1] {
+        for word in ["trustScore", "scanVerdict", "ownerVerified", "rank"] {
+            assert !text.contains("\"$word\":")
+        }
+    }
+}
+
+test "the summary is one sentence that ends in a period" {
+    assert mentions(problems(with("summary", "First sentence. Second sentence."))?, "single sentence")
+    assert mentions(problems(with("summary", "A concise factual description of it"))?, "must end with a period")
+}
+
+test "links follow the URL policy" {
+    assert mentions(problems(with("url", "http://github.com/example/project"))?, "URL must use HTTPS")
+    assert mentions(problems(with("url", "https://github.com/example/project?utm_source=x"))?, "tracking")
+    assert mentions(problems(with("url", "https://raw.githubusercontent.com/e/p/main/f.md"))?, "canonical github.com")
+    assert mentions(
+        problems(with("url", "https://github.com/anomalyco/blood/blob/main/docs/README.md"))?,
+        "canonical `dev` branch",
+    )
+}
+
+test "nested links follow the same policy" {
+    let issues = problems(base(
+        "1.0.0",
+        ",\"repository\":{\"type\":\"git\",\"url\":\"https://bit.ly/project\"},\"links\":[{\"label\":\"Source\",\"url\":\"https://127.0.0.1/project\",\"kind\":\"source\"}]",
+    ))?
+    assert mentions(issues, "$$.repository.url: URL shorteners")
+    assert mentions(issues, "$$.links[0].url: URL must use a domain name, not an IP address")
+}
+
+test "repeated links are refused" {
+    let issues = problems(base(
+        "1.0.0",
+        ",\"links\":[{\"label\":\"Source\",\"url\":\"https://github.com/example/project\",\"kind\":\"source\"},{\"label\":\"Mirror\",\"url\":\"https://github.com/example/project/\",\"kind\":\"other\"}]",
+    ))?
+    assert issues == ["$$.links[1].url: duplicates $$.links[0].url"]
+}
+
+test "version bounds are ordered" {
+    let issues = problems(base("1.0.0", ",\"blood\":{\"minVersion\":\"0.1.0\",\"maxVersion\":\"0.0.20\"}"))?
+    assert mentions(issues, "must not be greater")
+}
+
+test "versions use semantic versioning" {
+    assert mentions(problems(base("1.0.0", ",\"version\":\"0.1\""))?, "$$.version")
+    assert problems(base("1.0.0", ",\"version\":\"0.1.0-rc.1+build.7\""))?.is_empty()
+}
+
+test "maintainers are unique, whatever their letter case" {
+    let issues = problems(base("1.0.0", ",\"maintainers\":[{\"github\":\"Example\"},{\"github\":\"example\"}]"))?
+    assert mentions(issues, "duplicates")
+}
+
+test "GitHub logins" {
+    let long = std.text.repeat("x", 39)
+    for good in ["a", "good-login", "dependabot[bot]", long.clone(), "$long[bot]"] {
+        assert problems(base("1.0.0", ",\"maintainers\":[{\"github\":\"$good\"}]"))?.is_empty()
+    }
+    for bad in ["", "-", "[bot]", "bad-login-", "-bad-login", "bad--login", "a-[bot]", "a_b", "x$long", "x$long[bot]"] {
+        assert mentions(problems(base("1.0.0", ",\"maintainers\":[{\"github\":\"$bad\"}]"))?, "github")
+    }
+}
+
+test "control characters are refused" {
+    assert mentions(problems(with("summary", "A concise factual description with \\u0085 inside."))?, "$$.summary")
+}
+
+test "surrounding white space is refused in nested text" {
+    let issues = problems(base("1.0.0", ",\"safety\":{\"notes\":[\"  Blood and this package are experimental.  \"]}"))?
+    assert issues == ["$$.safety.notes[0]: must not have surrounding whitespace"]
+}
+
+test "commands are one line without a prompt" {
+    let prompt = problems(base("1.0.0", ",\"usage\":{\"commands\":[{\"label\":\"Install\",\"command\":\"$$ blood pkg add x\"}]}"))?
+    assert mentions(prompt, "shell prompt")
+    let lines = problems(base("1.0.0", ",\"usage\":{\"commands\":[{\"label\":\"Install\",\"command\":\"blood\\nblood test\"}]}"))?
+    assert mentions(lines, "$$.usage.commands[0].command")
+}
+
+test "only objects and known versions pass" {
+    assert !problems("[\"not\",\"an\",\"object\"]")?.is_empty()
+    assert mentions(problems(base("2.0.0", ""))?, "specVersion")
+}
+
+test "the schema reference is the published one" {
+    assert mentions(problems(base("1.0.0", ",\"$$schema\":\"https://example.com/x.json\""))?, "canonical schema URL")
+    assert problems(base("1.0.0", ",\"$$schema\":\"$SCHEMA_URL_V1_0\""))?.is_empty()
+    assert problems(base("1.1.0", ",\"$$schema\":\"$SCHEMA_URL_V1_1\""))?.is_empty()
+}
+
+test "images are allowed from 1.1.0 and may use raw hosts" {
+    let shot = "{\"url\":\"https://raw.githubusercontent.com/e/p/main/shot.png\",\"alt\":\"Terminal output of the package.\"}"
+    let icon = ",\"icon\":\"https://raw.githubusercontent.com/e/p/main/icon.svg\""
+    assert problems(base("1.1.0", "$icon,\"screenshots\":[$shot]"))?.is_empty()
+    assert mentions(problems(base("1.0.0", icon))?, "Additional properties")
+    assert mentions(problems(base("1.1.0", ",\"screenshots\":[$shot,$shot]"))?, "duplicates $$.screenshots[0].url")
+    assert mentions(problems(base("1.1.0", ",\"icon\":\"https://example.com/assets/icon\""))?, ".svg")
+    assert mentions(problems(base("1.1.0", ",\"icon\":\"http://example.com/icon.svg\""))?, "HTTPS")
+}
+
+priv fn refusal(bytes: [u8]) -> str {
+    match try read_document(bytes) {
+        .Ok(_) => "",
+        .Err(e) => e.why,
+    }
+}
+
+test "unreadable files say why" {
+    assert refusal(std.bytes.of_str("{not json")).starts_with("invalid JSON at line 1")
+    assert refusal([0xEF, 0xBB, 0xBF, '{', '}']).contains("byte-order mark")
+    assert refusal([0xFF, 0xFE]) == "manifest must be UTF-8"
+    let big = std.text.repeat(" ", MAX_MANIFEST_BYTES + 1)
+    assert refusal(std.bytes.of_str(big)) == "manifest exceeds 262144 bytes"
+}
+
+test "an unknown schema keyword is an error" {
+    for text in ["{\"maxProperties\":2}", "{\"properties\":{\"a\":{\"anyOf\":[]}}}", "{\"pattern\":\"(?=a)b\"}", "{\"type\":\"text\"}"] {
+        assert (try Schema.parse(text)) is .Err(_)
+    }
+}
+
+test "version order" {
+    let ordered = ["0.0.9", "0.0.20", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0", "99999999999999999999999.0.0"]
+    for i in 1..ordered.len() {
+        let .Some(a) = Version.parse(ordered[i - 1]) else { assert false; continue }
+        let .Some(b) = Version.parse(ordered[i]) else { assert false; continue }
+        assert a.order(b) is .Less
+        assert b.order(a) is .Greater
+    }
+    for bad in ["1.0", "01.0.0", "1.0.0-01", "1.0.0+", "1.0.0-", "v1.0.0", "1.0.0-a..b"] {
+        assert Version.parse(bad).is_none()
+    }
+}
+
+test "URL spellings of an address are all refused" {
+    for host in ["127.0.0.1", "[::1]", "2130706433", "0x7f000001", "127.1", "example.0x7f"] {
+        assert mentions(validate_url("https://$host/x"), "IP address")
+    }
+    assert validate_url("https://user@example.com/x") == ["URL must not contain credentials"]
+    assert validate_url("https:///x") == ["URL must include a host"]
+}
+
+test "equal pages normalize to one URL" {
+    let want = "https://github.com/example/project"
+    for spelling in ["HTTPS://GitHub.com/example/project/", "https://github.com/example/project.git", "https://github.com:443/example/project#readme", " https://github.com./example/project "] {
+        assert normalize_url(spelling) == want
+    }
+    assert normalize_url("https://e.com?b=2&a=1") == normalize_url("https://e.com/?a=1&b=2")
+}

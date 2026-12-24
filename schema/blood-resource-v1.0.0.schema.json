@@ -150,7 +150,8 @@
         "properties": {
           "github": {
             "type": "string",
-            "pattern": "^(?=[A-Za-z0-9-]{1,39}(?:\\[bot\\])?$)[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*(?:\\[bot\\])?$"
+            "maxLength": 44,
+            "pattern": "^[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:\\[bot\\])?$"
           },
           "name": {
             "type": "string",

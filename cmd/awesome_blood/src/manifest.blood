@@ -1,0 +1,52 @@
+/// `manifest validate`: checks blood-resource.json files without network access.
+namespace awesome_blood
+
+priv fn read_manifest(path: str) -> std.json.Value needs { std.sys.Fs } fails { blood_resource.Unreadable } {
+    let bytes = match try std.sys.Fs.read_regular_bounded(path, blood_resource.MAX_MANIFEST_BYTES) {
+        .Ok(b) => b,
+        .Err(e) => {
+            // A bounded read reports a file over the limit and a special file the same way.
+            if e.kind is .Invalid {
+                fail blood_resource.Unreadable { why: "manifest exceeds ${blood_resource.MAX_MANIFEST_BYTES} bytes or is not a regular file" }
+            }
+            fail blood_resource.Unreadable { why: "could not read file: $e" }
+        },
+    }
+    blood_resource.read_document(bytes.view_of())?
+}
+
+pub fn manifest_validate(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Usage, blood_resource.SchemaRefused } {
+    let options = Options.parse(words, ["--schema"], [])?
+    if options.operands.is_empty() { fail Usage { why: "manifest validate needs at least one file" } }
+    let specs = blood_resource.Specs.load()?
+    let explicit: Option<blood_resource.Spec> = .None
+    if options.value("--schema") is .Some(path) {
+        let text: Option<str> = try std.sys.Fs.read_text(path)
+        match text {
+            .Some(t) => explicit = .Some(blood_resource.Spec.parse(t)?),
+            .None => fail blood_resource.SchemaRefused { why: "schema $path could not be read" },
+        }
+    }
+    let failures = 0u64
+    for path in options.operands {
+        let issues: Vec<str> = match try read_manifest(path) {
+            .Ok(document) => match explicit {
+                .Some(spec) => spec.check(document),
+                .None => specs.check(document),
+            },
+            .Err(e) => [e.why.clone()],
+        }
+        if issues.is_empty() {
+            say("OK: $path is a valid Blood resource manifest")
+            continue
+        }
+        failures = failures + 1
+        say_error("$path:")
+        for issue in issues { say_error("  - $issue") }
+    }
+    if failures > 0 {
+        say_error("ERROR: resource manifest validation failed for $failures file(s)")
+        return 1
+    }
+    0
+}

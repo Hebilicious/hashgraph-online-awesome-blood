@@ -1,0 +1,54 @@
+/// Checks that need the files of this repository. Run them from its root.
+namespace awesome_blood
+
+const REQUIRED: str = "{\"specVersion\":\"1.1.0\",\"name\":\"Minimal Package\",\"kind\":\"package\",\"summary\":\"A concise factual description of the package.\",\"url\":\"https://github.com/example/minimal-package\","
+
+test "the schemas inside the package are the published files" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("schema/blood-resource-v1.0.0.schema.json")? == blood_resource.SCHEMA_V1_0
+        assert std.sys.Fs.read_text("schema/blood-resource-v1.1.0.schema.json")? == blood_resource.SCHEMA_V1_1
+    }
+}
+
+test "every manifest shown in the documentation is valid" {
+    let specs = blood_resource.Specs.load()?
+    let shown = 0u64
+    for path in ["docs/resource-manifest.md", "examples/blood-resource.example.json"] {
+        let text = provide { std.sys.Host } { std.sys.Fs.read_text(path)? }
+        let blocks: Vec<str> = []
+        if path.ends_with(".json") {
+            blocks.push(text)
+        } else {
+            let inside: Option<str> = .None
+            for line in text.split("\n") {
+                match inside {
+                    .Some(so_far) => if line.starts_with("```") {
+                        blocks.push(so_far.clone())
+                        inside = .None
+                    } else {
+                        inside = .Some("$so_far$line\n")
+                    },
+                    .None => if line == "```json" { inside = .Some("") },
+                }
+            }
+        }
+        for block in blocks {
+            // Some blocks show only the fields under discussion, so give those the rest.
+            let whole = if block.contains("\"specVersion\"") { block.clone() } else { "$REQUIRED${std.text.trim(block)[1..]}" }
+            let issues = specs.check(blood_resource.read_document(std.bytes.of_str(whole))?)
+            assert issues.is_empty()
+            shown = shown + 1
+        }
+    }
+    assert shown >= 3
+}
+
+test "options are read strictly" {
+    let o = Options.parse(["--out", "a", "--out=b", "x", "--quiet", "--", "--y"], ["--out"], ["--quiet"])?
+    assert o.value("--out") == .Some("b")
+    assert o.has("--quiet")
+    assert o.operands == ["x", "--y"]
+    assert (try Options.parse(["--oops"], [], [])) is .Err(_)
+    assert (try Options.parse(["--out"], ["--out"], [])) is .Err(_)
+    assert (try Options.parse(["--quiet=1"], [], ["--quiet"])) is .Err(_)
+}
