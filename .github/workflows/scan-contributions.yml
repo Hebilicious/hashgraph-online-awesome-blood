@@ -90,8 +90,8 @@ jobs:
 
       - name: Install the released scanner
         env:
-          SCANNER_URL: https://github.com/hashgraph-online/blood-scanner/releases/download/v0.2.0/blood-scanner-linux-x86_64
-          SCANNER_SHA256: "7e2d49db2674c5bfb6d612494660d997a58f2b06837e9de001929308b9325609"
+          SCANNER_URL: https://github.com/hashgraph-online/blood-scanner/releases/download/v0.2.1/blood-scanner-linux-x86_64
+          SCANNER_SHA256: "c17b3c9670c4e1f71e7066bc74beff8e64fdc604ac393a75ec933cf018fe4aec"
         run: |
           curl --proto '=https' -fsSL --retry 3 -o "$RUNNER_TEMP/blood-scanner" "$SCANNER_URL"
           echo "$SCANNER_SHA256  $RUNNER_TEMP/blood-scanner" | sha256sum -c -
