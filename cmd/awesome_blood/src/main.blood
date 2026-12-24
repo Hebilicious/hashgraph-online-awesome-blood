@@ -7,6 +7,10 @@ const USAGE: str = "usage: awesome_blood <command> [options]
   catalog check [README]                      check every entry of the list
   catalog index [--check] [--readme FILE] [--output FILE]
                                               write or compare blood.json
+  catalog scan --scanner PATH --work-dir DIR --output-dir DIR --tool-commit SHA [--index FILE]
+                                              scan every package of every listed GitHub project
+  catalog report --reports DIR --work-dir DIR [--dry-run]
+                                              send those scan reports to hol.org
   contribution validate [--base-ref REF] [--readme FILE] [--output-json FILE]
                                               check the list and show what changed
   prs validate --output-json FILE [--output-markdown FILE] [--repository OWNER/NAME] [--pr-number N]
@@ -33,6 +37,8 @@ priv fn run(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Pr
     match "${words[0]} ${words[1]}" {
         "catalog check" => catalog_check(rest)?,
         "catalog index" => catalog_index(rest)?,
+        "catalog scan" => catalog_scan(rest)?,
+        "catalog report" => catalog_report(rest)?,
         "contribution validate" => contribution_validate(rest)?,
         "manifest validate" => manifest_validate(rest)?,
         "prs validate" => prs_validate(rest)?,
