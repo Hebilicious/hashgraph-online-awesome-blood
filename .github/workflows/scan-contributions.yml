@@ -74,6 +74,8 @@ jobs:
       - name: Run blood-scanner
         uses: hashgraph-online/blood-scanner@7f86f760fd72719d8a3887c6bb42cb8083b81fb7 # v0.1.0+scan-semantics
         with:
+          # The source the scanner is built from. Without this it follows a moving branch.
+          scanner_ref: action-v0.1.0
           plugin_dir: ${{ runner.temp }}/contributed
           format: json
           output: ${{ runner.temp }}/scan.json
