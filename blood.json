@@ -294,52 +294,72 @@
     {
       "name": "bawk",
       "slug": "bawk",
-      "url": "https://blood-lang.org/bawk",
-      "description": "POSIX awk-compatible implementation with official parity results, installers, checksums, and documented limits.",
+      "url": "https://github.com/anomalyco/blood/blob/dev/apps/bawk2/README.md",
+      "description": "POSIX awk interpreter written in Blood, with source, build steps, and tests.",
       "category": "cli-tools",
       "section": "Command-Line Tools",
       "origin": "official",
-      "host": "blood-lang.org"
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
     },
     {
       "name": "bdu",
       "slug": "bdu",
-      "url": "https://blood-lang.org/bdu",
-      "description": "Disk-usage analyzer with installers, checksums, benchmark claims, and platform-support notes.",
+      "url": "https://github.com/anomalyco/blood/blob/dev/apps/bdu/README.md",
+      "description": "Interactive and scriptable disk-usage analyzer with install options, a flag reference, and ncdu import and export.",
       "category": "cli-tools",
       "section": "Command-Line Tools",
       "origin": "official",
-      "host": "blood-lang.org"
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
     },
     {
       "name": "bfd",
       "slug": "bfd",
-      "url": "https://blood-lang.org/bfd",
-      "description": "fd-compatible file finder with official parity checks, installers, checksums, and documented limits.",
+      "url": "https://github.com/anomalyco/blood/blob/dev/apps/bfd/README.md",
+      "description": "fd-compatible file finder with build steps, a flag reference, and documented differences from fd.",
       "category": "cli-tools",
       "section": "Command-Line Tools",
       "origin": "official",
-      "host": "blood-lang.org"
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
     },
     {
       "name": "bgrep",
       "slug": "bgrep",
-      "url": "https://blood-lang.org/bgrep",
-      "description": "ripgrep-compatible code searcher with official parity checks, installers, checksums, and documented limits.",
+      "url": "https://github.com/anomalyco/blood/blob/dev/apps/bgrep/README.md",
+      "description": "ripgrep-compatible code searcher with install options, a flag reference, and documented limits.",
       "category": "cli-tools",
       "section": "Command-Line Tools",
       "origin": "official",
-      "host": "blood-lang.org"
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
     },
     {
       "name": "bjq",
       "slug": "bjq",
-      "url": "https://blood-lang.org/bjq",
-      "description": "Streaming jq-compatible JSON processor with official parity checks, installers, checksums, and documented limits.",
+      "url": "https://github.com/anomalyco/blood/blob/dev/apps/bjq/README.md",
+      "description": "jq-compatible JSON processor with documented limits, differences from jq, and conformance and benchmark commands.",
       "category": "cli-tools",
       "section": "Command-Line Tools",
       "origin": "official",
-      "host": "blood-lang.org"
+      "host": "github.com",
+      "github": {
+        "owner": "anomalyco",
+        "repo": "blood"
+      }
     },
     {
       "name": "EasyRacer Examples",
