@@ -2,7 +2,7 @@
 /// Reads no files, uses no network and never looks inside a manifest's own project.
 Package {
     name: "blood_resource"
-    version: "1.1.0"
+    version: "1.2.0"
     src: "src"
     deps: [
         Dep { name: "regex", source: .Blood }

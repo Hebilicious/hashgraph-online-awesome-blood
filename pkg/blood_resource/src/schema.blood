@@ -64,7 +64,8 @@ pub struct Property {
 
 /// A schema ready to check documents.
 pub struct Schema {
-    kind: Option<str> = .None,
+    /// Accepted types. Empty accepts every type.
+    kinds: Vec<str> = [],
     constant: Option<std.json.Value> = .None,
     allowed: Option<Vec<std.json.Value>> = .None,
     pattern: Option<Pattern> = .None,
@@ -74,6 +75,7 @@ pub struct Schema {
     max_items: Option<u64> = .None,
     min_properties: Option<u64> = .None,
     minimum: Option<f64> = .None,
+    maximum: Option<f64> = .None,
     unique_items: bool = false,
     required: Vec<str> = [],
     closed: bool = false,
@@ -133,6 +135,14 @@ priv fn want_str(key: str, value: std.json.Value) -> str fails { SchemaRefused }
     }
 }
 
+priv fn want_kind(value: std.json.Value) -> str fails { SchemaRefused } {
+    let name = want_str("type", value)?
+    match name {
+        "object" | "array" | "string" | "integer" | "number" | "boolean" | "null" => name,
+        _ => fail SchemaRefused { why: "unknown type ${quoted(name)}" },
+    }
+}
+
 /// Reads a schema. Fails on any keyword outside the supported set.
 pub fn Schema.from_value(value: std.json.Value) -> Schema fails { SchemaRefused } {
     let .Object { keys, values } = value else {
@@ -148,13 +158,12 @@ pub fn Schema.from_value(value: std.json.Value) -> Schema fails { SchemaRefused 
             r"$schema" | r"$id" | "title" | "description" | "format" => {
                 let _text = want_str(key, item)?
             },
-            "type" => {
-                let name = want_str(key, item)?
-                match name {
-                    "object" | "array" | "string" | "integer" | "number" | "boolean" | "null" => (),
-                    _ => fail SchemaRefused { why: "unknown type ${quoted(name)}" },
-                }
-                out.kind = .Some(name)
+            "type" => match item {
+                .List { items } => {
+                    if items.len() == 0 { fail SchemaRefused { why: "`type` must name at least one type" } }
+                    for n in 0..items.len() { out.kinds.push(want_kind(items[n])?) }
+                },
+                _ => out.kinds.push(want_kind(item)?),
             },
             "const" => out.constant = .Some(item),
             "enum" => match item {
@@ -170,6 +179,10 @@ pub fn Schema.from_value(value: std.json.Value) -> Schema fails { SchemaRefused 
             "minimum" => match item.as_f64() {
                 .Some(n) => out.minimum = .Some(n),
                 .None => fail SchemaRefused { why: "`minimum` must be a number" },
+            },
+            "maximum" => match item.as_f64() {
+                .Some(n) => out.maximum = .Some(n),
+                .None => fail SchemaRefused { why: "`maximum` must be a number" },
             },
             "uniqueItems" => out.unique_items = want_flag(key, item)?,
             "additionalProperties" => {
@@ -369,8 +382,13 @@ priv fn check_object(schema: Schema, keys: [str], value: std.json.Value, path: V
 }
 
 priv fn check_value(schema: Schema, value: std.json.Value, path: Vec<Step>, mut out: Vec<Issue>) {
-    if schema.kind is .Some(kind) && !is_kind(value, kind) {
-        note(mut out, path, "${shown(value)} is not of type ${quoted(kind)}")
+    if !schema.kinds.is_empty() {
+        let fits = false
+        for kind in schema.kinds { if is_kind(value, kind) { fits = true } }
+        if !fits {
+            let names: Vec<str> = [quoted(kind) for kind in schema.kinds]
+            note(mut out, path, "${shown(value)} is not of type ${std.text.join(names, ", ")}")
+        }
     }
     if schema.constant is .Some(want) && !same_value(value, want) {
         note(mut out, path, "${shown(want)} was expected")
@@ -389,8 +407,13 @@ priv fn check_value(schema: Schema, value: std.json.Value, path: Vec<Step>, mut 
         .Str { value: s } => check_text(schema, s, value, path, mut out),
         .List { items } => check_list(schema, std.buf.view_of(items), value, path, mut out),
         .Object { keys, values: _ } => check_object(schema, std.buf.view_of(keys), value, path, mut out),
-        .Number { value: _ } => if schema.minimum is .Some(least) && value.as_f64() is .Some(n) && n < least {
-            note(mut out, path, "${shown(value)} is less than the minimum of $least")
+        .Number { value: _ } => if value.as_f64() is .Some(n) {
+            if schema.minimum is .Some(least) && n < least {
+                note(mut out, path, "${shown(value)} is less than the minimum of $least")
+            }
+            if schema.maximum is .Some(most) && n > most {
+                note(mut out, path, "${shown(value)} is greater than the maximum of $most")
+            }
         },
         _ => (),
     }
