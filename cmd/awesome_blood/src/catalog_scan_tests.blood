@@ -1,0 +1,105 @@
+/// Tests for the scan of the whole list. Git, the scanner, GitHub and the receiver are stand-ins.
+namespace awesome_blood
+
+const INDEX: str = "{\"resources\":[{\"url\":\"https://github.com/example/one\"},{\"url\":\"https://github.com/example/one/tree/main/pkg\"},{\"url\":\"https://example.org/x\"}]}"
+const RUN_TOKEN: str = "run-token"
+const LISTING: str = "package.blood\npkg/a/package.blood\n\"pkg/\\303\\251/package.blood\"\npkg/a b/package.blood\n../up/package.blood\nlib/notpackage.blood\n"
+
+/// `how` names what is unusual. A call that carries a token it should not is refused.
+layer FakeCatalog(how: str): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let line = std.text.join(cmd.args, " ")
+        let vars = if cmd.env is .Some(given) { std.text.join(given, " ") } else { "inherited $RUN_TOKEN" }
+        let no = std.sys.Output { status: std.sys.Exit.Code { code: 22 }, stdout: "", stderr: "" }
+        if cmd.cwd != "/" || line.contains(RUN_TOKEN) || line.contains("one-use") { return no }
+        let body = if cmd.program == "git" {
+            if vars.contains(RUN_TOKEN) || how == "gone" { return no }
+            if line.contains(" clone ") { "" } else if line.contains("ls-files") { LISTING.clone() } else { "$COMMIT\n" }
+        } else if cmd.program == "/scanner" {
+            if vars.contains(RUN_TOKEN) { return no }
+            if how == "large" && line.contains("--package-path pkg/a") { std.text.repeat("x", 2_000_000) }
+            else if line.starts_with("scan /work/project-1/pkg/a --format json") && line.ends_with("--package-path pkg/a") { scanner_report() }
+            else if line.starts_with("scan /work/project-1 --format json") && !line.contains("--package-path") { scanner_report() }
+            else { return no }
+        } else if cmd.program == "curl" && line.contains("--url https://token.test/?v=1&audience=hol-blood-scan-report%3A") {
+            if !vars.contains("REPORT_TOKEN=$RUN_TOKEN") || how == "tokenless" { return no }
+            "{\"value\":\"one-use\"}"
+        } else if cmd.program == "curl" && line.ends_with("--url https://hol.org/api/blood/scan-reports") {
+            if !vars.contains("REPORT_TOKEN=one-use") || !line.contains("--data-binary @/work/body.json") { return no }
+            if how == "refused" { "403" } else if how == "known" { "409" } else { "201" }
+        } else { return no }
+        std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stdout: body, stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn pid() -> u32 { 1u32 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(_code: u8) { () }
+}
+
+/// Scans the list, lets `change` alter the scan list, then sends the reports.
+fn sweep(how: str, change: (str, str)) -> (u8, u8, str) {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Env.Test, FakeCatalog(how.clone()) } {
+        try { std.sys.write_text("blood.json", INDEX)? } catch { _ => return (99, 99, "no file") }
+        let scanned = answer(["catalog", "scan", "--scanner", "/scanner", "--work-dir", "/work", "--output-dir", "/out", "--tool-commit", COMMIT.clone()])
+        let list = try { std.sys.Fs.read_text("/out/scans.json")? } catch { _ => "" }
+        let _w = try std.sys.write_text("/out/scans.json", std.text.replace(list, change.0, change.1))
+        std.sys.Env.Test.set("GITHUB_RUN_ID", "42")
+        std.sys.Env.Test.set("ACTIONS_ID_TOKEN_REQUEST_URL", "https://token.test/?v=1")
+        std.sys.Env.Test.set("ACTIONS_ID_TOKEN_REQUEST_TOKEN", RUN_TOKEN)
+        let reported = answer(["catalog", "report", "--reports", "/out", "--work-dir", "/work"])
+        let body = try { std.sys.Fs.read_text("/work/body.json")? } catch { _ => "" }
+        (scanned, reported, "${printed()}$body")
+    }
+}
+
+test "only plain folder names are scanned" {
+    assert package_folders(LISTING) == ["pkg/a"]
+    for bad in ["", "/a", "a/", "a//b", "../a", "a/./b", "a b", "a\"b"] { assert !is_folder(bad) }
+}
+
+test "each folder is scanned once and reported once" {
+    let (scanned, reported, said) = sweep("", ("", ""))
+    assert scanned == 0 && reported == 0
+    assert said.contains("2 of 2 folder(s) scanned.") && said.contains("2 report(s) sent, 0 failed.")
+    let sent = "{\"schema\":\"hol.blood-scan-report.v1\",\"repository\":\"example/one\",\"commit\":\"$COMMIT\",\"package_path\":\"pkg/a\",\"workflow_run_id\":\"42\",\"report\":${scanner_report()}}"
+    assert said.ends_with(sent)
+    let (_, again, _) = sweep("known", ("", ""))
+    assert again == 0
+}
+
+test "a failed scan or report is told and never sent as a result" {
+    let (scanned, reported, said) = sweep("large", ("", ""))
+    assert scanned == 0 && reported == 0 && said.contains("example/one/pkg/a: too-large") && said.contains("1 report(s) sent")
+    let (none, nothing, why) = sweep("gone", ("", ""))
+    assert none == 1 && nothing == 1 && why.contains("example/one: not-cloned") && why.contains("0 report(s) sent")
+    for pair in [("refused", ": 403"), ("tokenless", ": no token")] {
+        let (_, code, text) = sweep(pair.0, ("", ""))
+        assert code == 1 && text.contains("example/one${pair.1}") && text.contains("2 failed")
+    }
+}
+
+test "a changed scan list is refused before anything is sent" {
+    for pair in [
+        ("\"owner\": \"example\"", "\"owner\": \"example/x\""),
+        ("\"path\": \"pkg/a\"", "\"path\": \"../a\""),
+        ("\"path\": \"pkg/a\"", "\"path\": \"a\\\",\\\"x\""),
+        ("\"commit\": \"$COMMIT\"", "\"commit\": \"main\""),
+        ("\"state\": \"scanned\"", "\"state\": \"fine\""),
+        ("blood-catalog-scans.v1", "other"),
+    ] {
+        let (_, code, said) = sweep("", pair)
+        assert code == 1 && !said.contains("sent,")
+    }
+}
+
+test "projects are not scanned where a token is set" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Env.Test, FakeCatalog("") } {
+        std.sys.Env.Test.set("ACTIONS_ID_TOKEN_REQUEST_TOKEN", RUN_TOKEN)
+        assert answer(["catalog", "scan", "--scanner", "/scanner", "--work-dir", "/work", "--output-dir", "/out", "--tool-commit", COMMIT.clone()]) == 1
+    }
+}
+
+test "a digest is written in lower-case hexadecimal" {
+    assert sha256_text("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}

@@ -1,0 +1,225 @@
+/// `catalog scan` reads every listed GitHub project as text with the released scanner, once for
+/// the repository and once for each folder that holds a package. It runs without a token.
+/// `catalog report` runs in another job, checks what the scan left behind and sends each report
+/// to hol.org with a token that is good for that one report only.
+namespace awesome_blood
+
+const CATALOG_SCANS_SCHEMA: str = "blood-catalog-scans.v1"
+const BODY_SCHEMA: str = "hol.blood-scan-report.v1"
+const INTAKE: str = "https://hol.org/api/blood/scan-reports"
+/// The size limit of the receiver.
+const MAX_BODY_BYTES: u64 = 2_000_000
+/// Folders scanned in one run.
+const MAX_FOLDERS: u64 = 400
+const SEND_LIMIT_NS: u64 = 90_000_000_000
+
+/// One scanned folder. `path` is empty for the whole repository.
+pub struct FolderScan {
+    pub target: Target,
+    pub path: str,
+    pub commit: str,
+    /// "scanned", or the reason there is no report.
+    pub state: str,
+}
+
+const FOLDER_STATES: [str; 4] = ["scanned", "not-cloned", "not-scanned", "too-large"]
+
+/// A folder inside a repository, written the one way the receiver takes.
+pub fn is_folder(s: str) -> bool {
+    if s.is_empty() || s.len() > 200 { return false }
+    for piece in s.split("/") { if !is_repo_word(piece) { return false } }
+    true
+}
+
+/// The folders in the answer of `git ls-files` that hold a `package.blood`, without the root.
+pub fn package_folders(listing: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in listing.split("\n") {
+        if !line.ends_with("/package.blood") { continue }
+        let folder = line[..line.len() - 14].clone()
+        if is_folder(folder) && !out.contains(folder) { out.push(folder) }
+    }
+    out
+}
+
+priv fn report_file(folder: str, n: u64) -> str { "$folder/report-$n.json" }
+
+priv fn index_targets(body: str) -> Vec<Target> fails { Unread } {
+    let v = try { std.json.Value.parse(body)? } catch { _ => fail Unread { why: "the catalog index is not JSON" } }
+    let .Some(items) = items_of(value_at(v, "resources")) else { fail Unread { why: "the catalog index has no resources" } }
+    let urls: Vec<str> = []
+    for item in items { if text_at(item, "url") is .Some(u) { urls.push(u.clone()) } }
+    scan_targets(urls[..])
+}
+
+/// Scans one folder of a clone and keeps the scanner's report as it was written.
+priv fn scan_folder(at: FolderScan, scanner: str, clone: str, tool_commit: str, output: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Unread } {
+    let place = if at.path.is_empty() { clone.clone() } else { "$clone/${at.path}" }
+    let words: Vec<str> = ["scan", place, "--format", "json", "--repository", "https://github.com/${at.target.owner}/${at.target.repo}", "--commit", at.commit.clone(), "--tool-commit", tool_commit.clone()]
+    if !at.path.is_empty() {
+        words.push("--package-path")
+        words.push(at.path.clone())
+    }
+    // 1 is a scan that found something and 3 a scan that could not read everything.
+    let .Some(report) = alone(scanner, words, SCAN_LIMIT_NS, [0, 1, 3]) else { return "not-scanned" }
+    if report.len() + 1000 > MAX_BODY_BYTES { return "too-large" }
+    let v = try { std.json.Value.parse(report)? } catch { _ => return "not-scanned" }
+    if (try read_record(v, at.commit)) is .Err(_) { return "not-scanned" }
+    write_report(output, report)?
+    "scanned"
+}
+
+priv fn name_of(s: FolderScan) -> str {
+    let name = "${s.target.owner}/${s.target.repo}"
+    if s.path.is_empty() { name } else { "$name/${s.path}" }
+}
+
+pub fn folder_scans_report(at: str, scans: Vec<FolderScan>, left_out: u64) -> str {
+    let rows: Vec<Json> = []
+    for s in scans { rows.push(Json.Object([("owner", text(s.target.owner)), ("repo", text(s.target.repo)), ("path", text(s.path)), ("commit", text(s.commit)), ("state", text(s.state))])) }
+    render(Json.Object([("schema_version", text(CATALOG_SCANS_SCHEMA)), ("generated_at", text(at)), ("left_out", Json.Int(left_out)), ("scans", Json.List(rows))]))
+}
+
+/// Report files are named by their place in the list, so no name comes from a project.
+pub fn catalog_scan(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Usage, Unread } {
+    let options = Options.parse(words, ["--index", "--scanner", "--work-dir", "--output-dir", "--tool-commit"], [])?
+    if !options.operands.is_empty() { fail Usage { why: "catalog scan takes no plain arguments" } }
+    let scanner = options.value("--scanner") ?? ""
+    let work = options.value("--work-dir") ?? ""
+    let output = options.value("--output-dir") ?? ""
+    let tool_commit = options.value("--tool-commit") ?? ""
+    if !scanner.starts_with("/") || !work.starts_with("/") || !output.starts_with("/") { fail Usage { why: "--scanner, --work-dir and --output-dir must be full paths" } }
+    if !is_commit(tool_commit) { fail Usage { why: "--tool-commit must be the commit of the scanner" } }
+    if !github_token().is_empty() || !env_text("ACTIONS_ID_TOKEN_REQUEST_TOKEN").is_empty() { fail Unread { why: "projects are scanned only where no GitHub token is set" } }
+    let scans: Vec<FolderScan> = []
+    let (done, left_out, clones): (u64, u64, u64) = (0, 0, 0)
+    for target in index_targets(read_file(options.value("--index") ?? "blood.json")?)? {
+        clones += 1
+        let clone = "$work/project-$clones"
+        let .Some(commit) = clone_project(target, clone) else {
+            scans.push(FolderScan { target: target.clone(), path: "", commit: "", state: "not-cloned" })
+            say("${target.owner}/${target.repo}: not-cloned")
+            continue
+        }
+        let folders: Vec<str> = [""]
+        let listing = alone("git", ["-C", clone.clone(), "ls-files", "--", ":(glob)**/package.blood"], CLONE_LIMIT_NS, [0]) ?? ""
+        for f in package_folders(listing) { folders.push(f.clone()) }
+        for path in folders {
+            if scans.len() >= MAX_FOLDERS {
+                left_out += 1
+                continue
+            }
+            let row = FolderScan { target: target.clone(), path: path.clone(), commit: commit.clone(), state: "" }
+            row.state = scan_folder(row, scanner, clone, tool_commit, report_file(output, scans.len() + 1))?
+            if row.state == "scanned" { done += 1 } else { say("${name_of(row)}: ${row.state}") }
+            scans.push(row)
+        }
+    }
+    write_report("$output/scans.json", folder_scans_report(now_text(), scans, left_out))?
+    say("$done of ${scans.len() + left_out} folder(s) scanned.")
+    if done == 0 { 1 } else { 0 }
+}
+
+pub fn read_folder_scans(body: str) -> Vec<FolderScan> fails { Unread } {
+    let v = try { std.json.Value.parse(body)? } catch { _ => fail Unread { why: "the scan list is not JSON" } }
+    if text_at(v, "schema_version") != Option.Some(CATALOG_SCANS_SCHEMA) { fail Unread { why: "the scan list has an unsupported schema" } }
+    let .Some(items) = items_of(value_at(v, "scans")) else { fail Unread { why: "the scan list has no scans" } }
+    if items.len() > MAX_FOLDERS { fail Unread { why: "the scan list is too long" } }
+    let out: Vec<FolderScan> = []
+    for item in items {
+        let (owner, repo, path) = (text_at(item, "owner") ?? "", text_at(item, "repo") ?? "", text_at(item, "path") ?? "?")
+        let (commit, state) = (text_at(item, "commit") ?? "?", text_at(item, "state") ?? "")
+        let named = scan_targets(["https://github.com/$owner/$repo"])
+        if named.len() != 1 || named[0].owner != owner || named[0].repo != repo { fail Unread { why: "the scan list names an invalid repository" } }
+        if !path.is_empty() && !is_folder(path) { fail Unread { why: "the scan list names an invalid folder" } }
+        let known = false
+        for s in FOLDER_STATES { if s == state { known = true } }
+        if !known || (state != "not-cloned" && !is_commit(commit)) { fail Unread { why: "the scan list has an invalid state or commit" } }
+        out.push(FolderScan { target: named[0].clone(), path, commit, state })
+    }
+    out
+}
+
+/// The text that is sent. The scanner's report stays byte for byte as it was written.
+pub fn report_body(s: FolderScan, run_id: str, report: str) -> str {
+    "{\"schema\":\"$BODY_SCHEMA\",\"repository\":\"${s.target.owner}/${s.target.repo}\",\"commit\":\"${s.commit}\",\"package_path\":\"${s.path}\",\"workflow_run_id\":\"$run_id\",\"report\":${std.text.trim(report)}}"
+}
+
+pub fn sha256_text(s: str) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    for b in std.crypto.sha256(std.bytes.of_str(s)) {
+        let (high, low) = ((b >> 4).to_u64(), (b & 15).to_u64())
+        out.push("${digits[high..high + 1]}${digits[low..low + 1]}")
+    }
+    out
+}
+
+/// Runs `curl`. The token travels in the environment, so it is never in the list of processes.
+priv fn curl(token: str, args: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    let cmd = std.sys.command("curl")
+    cmd.args = ["--disable", "--silent", "--globoff", "--proto", "=https", "--max-time", "60", "--variable", "%REPORT_TOKEN", "--expand-header", "Authorization: Bearer {{REPORT_TOKEN}}"]
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = "/"
+    cmd.env = Option.Some(["PATH=${env_text("PATH")}", "HOME=/nonexistent", "LC_ALL=C", "REPORT_TOKEN=$token"])
+    cmd.timeout_ns = SEND_LIMIT_NS
+    let ran = try { std.sys.Process.run_status(cmd)? } catch { _ => return .None }
+    if ran.timed_out || !(ran.status is .Code { code: 0 }) { return .None }
+    .Some(ran.stdout.clone())
+}
+
+/// Asks GitHub for a token that names this run and is good for this exact text only.
+priv fn token_for(body: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    let from = env_text("ACTIONS_ID_TOKEN_REQUEST_URL")
+    let answer = curl(env_text("ACTIONS_ID_TOKEN_REQUEST_TOKEN"), ["--fail", "--url", "$from&audience=hol-blood-scan-report%3A${sha256_text(body)}"]) ?? ""
+    let v = try { std.json.Value.parse(answer)? } catch { _ => return .None }
+    text_at(v, "value")
+}
+
+/// The HTTP status of the receiver, or "no answer".
+priv fn send(body: str, file: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Unread } {
+    write_report(file, body)?
+    let last = "no answer"
+    for _ in 0..2 {
+        let .Some(token) = token_for(body) else {
+            last = "no token"
+            continue
+        }
+        last = curl(token, ["--request", "POST", "--header", "Content-Type: application/json", "--data-binary", "@$file", "--output", "/dev/null", "--write-out", "%{http_code}", "--url", INTAKE.clone()]) ?? "no answer"
+        if last != "no answer" && last != "502" && last != "504" { break }
+    }
+    last
+}
+
+pub fn catalog_report(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env } fails { Usage, Unread } {
+    let options = Options.parse(words, ["--reports", "--work-dir"], ["--dry-run"])?
+    if !options.operands.is_empty() { fail Usage { why: "catalog report takes no plain arguments" } }
+    let folder = options.value("--reports") ?? ""
+    let work = options.value("--work-dir") ?? ""
+    if !folder.starts_with("/") || !work.starts_with("/") { fail Usage { why: "--reports and --work-dir must be full paths" } }
+    let dry_run = options.has("--dry-run")
+    let run_id = env_text("GITHUB_RUN_ID")
+    if !dry_run && (run_id.is_empty() || !env_text("ACTIONS_ID_TOKEN_REQUEST_URL").starts_with("https://")) { fail Unread { why: "use --dry-run locally; reports are sent only from GitHub Actions" } }
+    let (sent, failures): (u64, u64) = (0, 0)
+    let n: u64 = 0
+    for s in read_folder_scans(read_file("$folder/scans.json")?)? {
+        n += 1
+        if s.state != "scanned" {
+            say("${name_of(s)}: ${s.state}")
+            continue
+        }
+        let report = read_file(report_file(folder, n))?
+        let v = try { std.json.Value.parse(report)? } catch { _ => fail Unread { why: "the report of ${name_of(s)} is not JSON" } }
+        if (try read_record(v, s.commit)) is .Err(_) { fail Unread { why: "the report of ${name_of(s)} was refused" } }
+        let body = report_body(s, run_id, report)
+        if body.len() > MAX_BODY_BYTES { fail Unread { why: "the report of ${name_of(s)} is too large" } }
+        let status = if dry_run { "201" } else { send(body, "$work/body.json")? }
+        // 409 means that the receiver already has this scan.
+        if status == "201" || status == "409" { sent += 1 } else {
+            failures += 1
+            say_error("${name_of(s)}: $status")
+        }
+    }
+    say("$sent report(s) ${if dry_run { "ready" } else { "sent" }}, $failures failed.")
+    if failures > 0 || sent == 0 { 1 } else { 0 }
+}
