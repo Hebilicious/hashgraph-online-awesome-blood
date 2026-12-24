@@ -1,0 +1,106 @@
+/// Tests for the claim notice. The stand-in GitHub refuses every call that is not listed here.
+namespace awesome_blood
+
+fn merged_json(number: u64, login: str, kind: str, at: str) -> str {
+    "{\"number\":$number,\"state\":\"closed\",\"merged_at\":$at,\"user\":{\"login\":\"$login\",\"type\":\"$kind\"}}"
+}
+
+const MERGED: str = "\"2026-12-24T19:20:00Z\""
+
+/// `how` names what is unusual about this GitHub.
+layer FakeMerges(how: str): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let bad = std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "gh: Not Found (HTTP 404)" }
+        if cmd.program != "gh" || cmd.args.len() < 4 { return bad }
+        let path = cmd.args[3].clone()
+        let files = "[{\"filename\":\"blood.json\"},{\"filename\":\"README.md\",\"patch\":\"@@ -1 +1,2 @@\\n - [Old](https://github.com/x/old) - Kept.\\n+- [Alpha](https://github.com/Example/Alpha) - A tool.\"}]"
+        let body = if cmd.args[2] == "POST" {
+            if path != "/repos/owner/list/issues/7/comments" || has(how, "readonly") { return bad }
+            "{}"
+        } else if path.starts_with("/repos/owner/list/pulls?state=closed") {
+            "[${merged_json(9, "Person", "User", "null")},${merged_json(8, "Other", "User", MERGED)},${merged_json(7, "Person", "User", MERGED)},${merged_json(6, "kantorcodes", "User", MERGED)},${merged_json(5, "Person", "User", "\"2026-12-01T00:00:00Z\"")}]"
+        } else if path == "/repos/owner/list/pulls/7" {
+            if has(how, "bot") { merged_json(7, "helper[bot]", "Bot", MERGED) }
+            else { merged_json(7, "Person", "User", if has(how, "unmerged") { "null" } else { MERGED }) }
+        } else if path.starts_with("/repos/owner/list/pulls/7/files") {
+            if has(how, "other") { "[{\"filename\":\"docs/x.md\",\"patch\":\"+- [Alpha](https://github.com/Example/Alpha) - A tool.\"}]" }
+            else if has(how, "large") { "[{\"filename\":\"README.md\"}]" }
+            else { files }
+        } else if path.starts_with("/repos/owner/list/issues/7/comments") {
+            if has(how, "told") { "[{\"id\":5,\"user\":{\"login\":\"github-actions[bot]\"},\"body\":\"$CLAIM_MARKER\\nolder words\"}]" }
+            else if has(how, "planted") { "[{\"id\":4,\"user\":{\"login\":\"Person\"},\"body\":\"$CLAIM_MARKER\"}]" }
+            else { "[]" }
+        } else { return bad }
+        std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stdout: body, stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn pid() -> u32 { 1u32 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(_code: u8) { () }
+}
+
+/// The exit code and everything `claims notify` printed.
+fn noticed(how: str, words: [str]) -> (u8, str) {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Env.Test, FakeMerges(how.clone()) } {
+        std.sys.Env.Test.set("GITHUB_TOKEN", SECRET)
+        std.sys.Env.Test.set("GITHUB_ACTIONS", if has(how, "local") { "" } else { "true" })
+        std.sys.Env.Test.set("GITHUB_REPOSITORY", "owner/list")
+        let list = readme("Official", [if has(how, "gone") { row("Beta") } else { row("Alpha") }], false)
+        try { std.sys.write_text("README.md", list)? } catch { _ => return (99, "no file") }
+        let given: Vec<str> = ["claims", "notify"]
+        for w in words { given.push(w.clone()) }
+        let code = answer(given)
+        (code, printed())
+    }
+}
+
+test "a merged project gets one claim notice" {
+    let (code, said) = noticed("", ["--pr-number", "7"])
+    assert code == 0 && said.contains("Created claim comment for PR #7")
+    let (again, quiet) = noticed("told", ["--pr-number", "7"])
+    assert again == 0 && quiet.contains("already has a claim notice") && !quiet.contains("Updated")
+    let (_p, planted) = noticed("planted", ["--pr-number", "7"])
+    assert planted.contains("Created claim comment")
+}
+
+test "people who need no invitation get none" {
+    for how in ["bot", "unmerged", "other", "gone"] {
+        let (code, said) = noticed(how, ["--pr-number", "7"])
+        assert code == 0 && !said.contains("Created")
+    }
+}
+
+test "a sweep skips old pull requests, goes on after a failure and names it" {
+    let (code, said) = noticed("", ["--since", "2026-12-20"])
+    assert code == 1
+    assert said.contains("Created claim comment for PR #7") && said.contains("Skipped PR #6")
+    assert said.contains("claim notices failed for #8")
+    assert !said.contains("#5") && !said.contains("#9")
+}
+
+test "nothing is posted by a dry run or outside GitHub Actions" {
+    let (code, said) = noticed("local readonly", ["--pr-number", "7", "--dry-run"])
+    assert code == 0 && said.contains("Dry run: would create the claim comment for PR #7")
+    assert noticed("local", ["--pr-number", "7"]).0 == 1
+    assert noticed("", ["--since", "yesterday"]).0 == 2
+    assert noticed("", ["--pr-number", "x"]).0 == 2
+    assert noticed("large", ["--pr-number", "7"]).0 == 1
+}
+
+test "only projects that a change adds count" {
+    let listed = scan_targets(["https://github.com/a/new", "https://github.com/a/moved", "https://github.com/hashgraph-online/own"])
+    let patch = "@@ -1,2 +1,4 @@\n-- [Moved](https://github.com/a/moved) - Old words.\n+- [Moved](https://github.com/A/Moved) - New words.\n+- [New](https://github.com/a/new) - Words.\n+- [Own](https://github.com/hashgraph-online/own) - Words.\n+- [Off](https://github.com/a/off) - Not listed any more.\n+- [Site](https://example.com/a/b) - Words.\n+See https://github.com/a/text"
+    let found = claimable_targets(patch, listed)
+    assert found.len() == 1 && found[0].repo == "new"
+}
+
+test "the notice links the project and speaks to its owner" {
+    let mine = claim_body("Acme", scan_targets(["https://github.com/acme/tool"]))
+    assert mine.starts_with("$CLAIM_MARKER\n") && mine.contains("Congrats @Acme, your Blood project has been merged")
+    assert mine.contains("https://hol.org/blood-lang/claim?repository=acme/tool&utm_source=github&utm_medium=pr_comment")
+    assert !mine.contains("@acme: this")
+    let both = claim_body("Person", scan_targets(["https://github.com/acme/tool", "https://github.com/acme/two"]))
+    assert both.contains("your Blood projects have been merged") && both.contains("@acme: this pull request listed your repository")
+    assert both.contains("`acme/two`")
+}
