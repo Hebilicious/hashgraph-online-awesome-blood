@@ -1,0 +1,210 @@
+/// `links audit`: asks every address in the list whether it still answers. It starts `curl`,
+/// sends no token, keeps no page, and follows a redirect itself so that every address on the
+/// way is checked before it is asked.
+namespace awesome_blood
+
+const AUDIT_SCHEMA: str = "awesome-blood-link-audit.v1"
+const AUDIT_AGENT: str = "awesome-blood-link-audit/1.0"
+const SECONDS_PER_LINK: u64 = 20
+const MAX_HOPS: u64 = 10
+const MAX_BATCH: u64 = 100
+const DEFAULT_WORKERS: u64 = 8
+
+pub struct LinkResult {
+    pub entry: Entry,
+    /// "ok", "warning" or "failure". Empty while the link still has to be asked.
+    pub status: str,
+    /// 0 when no answer came.
+    pub code: u64,
+    pub final_url: str,
+    pub error: str,
+}
+
+/// What `curl` said about one address.
+struct Answer { code: u64, next: str, exit: u64, message: str }
+
+/// Why a redirect must not be followed, or nothing when it may be.
+pub fn refused_target(url: str) -> Option<str> {
+    for i in 0..url.len() { if url.byte(i) <= ' ' || url.byte(i) == 127 { return .Some("has spaces or control characters") } }
+    let parts = try { blood_resource.split_url(url)? } catch { _ => return .Some("is not a valid address") }
+    let host = std.text.lower(parts.host)
+    if std.text.lower(parts.scheme) != "https" { return .Some("does not use https") }
+    if parts.userinfo is .Some(_) { return .Some("carries sign-in details") }
+    if host.is_empty() || blood_resource.is_ip_host(host) || !host.contains(".") || host.ends_with(".local") || host.ends_with(".internal") || host.ends_with(".localhost") {
+        return .Some("does not name a public host")
+    }
+    .None
+}
+
+/// Asks for all of `urls` at once. An address without an answer line is missing from the map.
+priv fn ask_all(urls: Vec<str>, whole: bool, workers: u64) -> Map<u64, Answer> needs { std.sys.Process } fails { NoAnswer } {
+    let cmd = std.sys.command("curl")
+    // -q leaves out the settings file of the person who runs this.
+    cmd.args = [
+        "-q", "--silent", "--globoff", "--proto", "=https", "--parallel", "--parallel-max", "$workers",
+        "--max-time", "$SECONDS_PER_LINK", "--user-agent", AUDIT_AGENT.clone(),
+        "--header", "Accept: text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+        "--write-out", "%{urlnum}\\t%{http_code}\\t%{redirect_url}\\t%{exitcode}\\t%{errormsg}\\n",
+    ]
+    if whole { for a in ["--range", "0-0", "--max-filesize", "10000000"] { cmd.args.push(a.clone()) } } else { cmd.args.push("--head") }
+    for u in urls {
+        cmd.args.push("--output")
+        cmd.args.push("/dev/null")
+        cmd.args.push("--url")
+        cmd.args.push(u.clone())
+    }
+    cmd.cwd = "/"
+    cmd.env = Option.Some(["PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"])
+    cmd.timeout_ns = (urls.len() / workers + 2) * (SECONDS_PER_LINK + 5) * 1_000_000_000
+    let ran = try { std.sys.Process.run_status(cmd)? } catch { _ => fail NoAnswer { why: "curl did not start or took too long" } }
+    if ran.timed_out { fail NoAnswer { why: "curl took too long" } }
+    let out: Map<u64, Answer> = Map.new()
+    for line in std.text.lines(ran.stdout) {
+        let f: Vec<str> = []
+        for piece in line.split("\t") { f.push(piece.clone()) }
+        if f.len() < 5 { continue }
+        try {
+            out.insert(f[0].parse_u64()?, Answer { code: f[1].parse_u64()?, next: f[2].clone(), exit: f[3].parse_u64()?, message: f[4].clone() })
+        } catch {
+            // Not one of our lines. A link without a line is reported as unanswered.
+            _ => {},
+        }
+    }
+    out
+}
+
+/// Reads one answer. `None` means the link redirects and `at` holds the next address.
+priv fn judge(a: Answer, mut at: str) -> Option<(str, str)> {
+    if a.code >= 300 && a.code < 400 && !a.next.is_empty() {
+        if refused_target(a.next) is .Some(why) { return .Some(("warning", "redirects to an address that $why")) }
+        at = a.next.clone()
+        return .None
+    }
+    if a.code >= 200 && a.code < 400 { return .Some(("ok", "")) }
+    if a.code == 401 || a.code == 403 || a.code == 429 { return .Some(("warning", "HTTP ${a.code}; may be bot protection or rate limiting")) }
+    if a.code >= 400 { return .Some(("failure", "HTTP ${a.code}")) }
+    if a.exit == 35 { return .Some(("warning", "could not check: no shared TLS version or cipher")) }
+    .Some(("failure", if a.message.is_empty() { "no answer" } else { plain_line(a.message, 300) }))
+}
+
+/// One pass over the links that have no status yet, following redirects. A pass that only asks
+/// for headers leaves everything but "ok" open, because some sites refuse that kind of request.
+priv fn pass(mut results: Vec<LinkResult>, whole: bool, workers: u64) needs { std.sys.Process } fails { NoAnswer } {
+    let at: Vec<str> = []
+    let open: Vec<u64> = []
+    for i in 0..results.len() {
+        at.push(results[i].entry.url.clone())
+        if results[i].status.is_empty() { open.push(i) }
+    }
+    for hop in 0..MAX_HOPS + 1 {
+        let again: Vec<u64> = []
+        let from: u64 = 0
+        while from < open.len() {
+            let to = if from + MAX_BATCH < open.len() { from + MAX_BATCH } else { open.len() }
+            let urls: Vec<str> = []
+            for i in open[from..to] { urls.push(at[i].clone()) }
+            let answers = ask_all(urls, whole, workers)?
+            for k in 0..to - from {
+                let i = open[from + k]
+                let next = at[i].clone()
+                let verdict: Option<(str, str)> = .Some(("failure", "no answer"))
+                let code: u64 = 0
+                if (try answers.get(k)) is .Ok(a) {
+                    code = a.code
+                    verdict = judge(a, mut next)
+                }
+                if verdict is .Some((status, error)) {
+                    if whole || status == "ok" {
+                        results[i].status = status
+                        results[i].error = error
+                        results[i].code = code
+                        results[i].final_url = at[i].clone()
+                    }
+                } else if hop == MAX_HOPS {
+                    if whole {
+                        results[i].status = "failure"
+                        results[i].error = "more than $MAX_HOPS redirects"
+                        results[i].code = code
+                        results[i].final_url = at[i].clone()
+                    }
+                } else {
+                    at[i] = next
+                    again.push(i)
+                }
+            }
+            from = to
+        }
+        if again.is_empty() { return }
+        open = again
+    }
+}
+
+pub fn audit(entries: Vec<Entry>, workers: u64) -> Vec<LinkResult> needs { std.sys.Process } fails { NoAnswer } {
+    let out: Vec<LinkResult> = []
+    let seen: Set<str> = Set.new()
+    for e in entries {
+        let key = blood_resource.normalize_url(e.url)
+        if seen.contains(key) { continue }
+        seen.insert(key)
+        out.push(LinkResult { entry: e.clone(), status: "", code: 0, final_url: "", error: "" })
+    }
+    pass(mut out, false, workers)?
+    pass(mut out, true, workers)?
+    out
+}
+
+priv fn count(results: Vec<LinkResult>, status: str) -> u64 {
+    let n: u64 = 0
+    for r in results { if r.status == status { n += 1 } }
+    n
+}
+
+pub fn audit_report(at: str, results: Vec<LinkResult>) -> str {
+    let rows: Vec<Json> = []
+    for r in results {
+        rows.push(Json.Object([
+            ("name", text(r.entry.name)),
+            ("section", text(r.entry.section)),
+            ("line", Json.Int(r.entry.line)),
+            ("url", text(r.entry.url)),
+            ("status", text(r.status)),
+            ("http_status", if r.code == 0 { Json.Null } else { Json.Int(r.code) }),
+            ("final_url", text(r.final_url)),
+            ("error", text(r.error)),
+        ]))
+    }
+    render(Json.Object([("schema_version", text(AUDIT_SCHEMA)), ("generated_at", text(at)), ("results", Json.List(rows))]))
+}
+
+pub fn audit_markdown(results: Vec<LinkResult>) -> str {
+    let out = "# Awesome Blood link audit\n\nLinks audited: ${results.len()}\n\n## Summary\n\n"
+    for status in ["failure", "ok", "warning"] {
+        let n = count(results, status)
+        if n > 0 { out.push("- $status: $n\n") }
+    }
+    if count(results, "ok") == results.len() { return out }
+    out.push("\n## Links requiring attention\n\n| Entry | Section | Line | Status | Detail |\n| --- | --- | ---: | --- | --- |\n")
+    for r in results {
+        if r.status == "ok" { continue }
+        out.push("| ${std.text.replace(r.entry.name, "|", "/")} | ${r.entry.section} | ${r.entry.line} | ${r.status} | ${std.text.replace(r.error, "|", "/")} |\n")
+    }
+    out
+}
+
+pub fn links_audit(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { Usage, Unread } {
+    let options = Options.parse(words, ["--output-json", "--output-markdown", "--workers"], [])?
+    if options.operands.len() > 1 { fail Usage { why: "links audit takes one README" } }
+    let workers = if options.value("--workers") is .Some(n) { try { n.parse_u64()? } catch { _ => 0u64 } } else { DEFAULT_WORKERS }
+    if workers == 0 || workers > 50 { fail Usage { why: "--workers must be between 1 and 50" } }
+    let catalog = check_catalog(read_file(if options.operands.is_empty() { "README.md" } else { options.operands[0].clone() })?)
+    if !catalog.issues.is_empty() {
+        say_faults(catalog.issues)
+        fail Unread { why: "catalog validation failed; link audit not started" }
+    }
+    let results = try { audit(catalog.entries, workers)? } catch { NoAnswer { why } => fail Unread { why } }
+    if options.value("--output-json") is .Some(path) { write_report(path, audit_report(now_text(), results))? }
+    if options.value("--output-markdown") is .Some(path) { write_report(path, audit_markdown(results))? }
+    let broken = count(results, "failure")
+    say("Audited ${results.len()} unique links: ${count(results, "ok")} ok, ${count(results, "warning")} warning, $broken failure")
+    if broken > 0 { 1 } else { 0 }
+}

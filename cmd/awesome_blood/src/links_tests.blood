@@ -1,0 +1,78 @@
+/// Tests for the link audit. A stand-in answers for `curl`, by the last part of each address.
+namespace awesome_blood
+
+/// Refuses to ask any address that is not a plain public one.
+layer FakeWeb: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let out = ""
+        let n: u64 = 0
+        let head = false
+        for i in 0..cmd.args.len() {
+            if cmd.args[i] == "--head" { head = true }
+            if cmd.args[i] != "--url" { continue }
+            let url = cmd.args[i + 1].clone()
+            let said = if refused_target(url) is .Some(_) { "200\t\t0\tasked a refused address" }
+                else if url.ends_with("/good") { "200\t\t0\t" }
+                else if url.ends_with("/no-head") { if head { "405\t\t0\t" } else { "206\t\t0\t" } }
+                else if url.ends_with("/gone") { "404\t\t0\t" }
+                else if url.ends_with("/guarded") { "403\t\t0\t" }
+                else if url.ends_with("/moved") { "301\thttps://example.com/good\t0\t" }
+                else if url.ends_with("/inside") { "302\thttps://169.254.169.254/good\t0\t" }
+                else if url.ends_with("/plain") { "302\thttp://example.com/good\t0\t" }
+                else if url.ends_with("/loop") { "302\thttps://example.com/loop\t0\t" }
+                else if url.ends_with("/old-tls") { "000\t\t35\tno shared version" }
+                else { "000\t\t6\tCould not resolve host" }
+            out.push("$n\t$said\n")
+            n += 1
+        }
+        std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stdout: out, stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn pid() -> u32 { 1u32 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(_code: u8) { () }
+}
+
+fn asked(names: [str]) -> Vec<LinkResult> fails { NoAnswer } {
+    let entries: Vec<Entry> = []
+    for i in 0..names.len { entries.push(Entry { section: "Official", line: i + 1, name: names[i].clone(), url: "https://example.com/${names[i]}", description: "x" }) }
+    provide { FakeWeb } { audit(entries, 4)? }
+}
+
+test "each kind of answer gets its own result" {
+    let r = asked(["good", "no-head", "gone", "guarded", "moved", "old-tls", "nowhere", "loop"])?
+    let want = ["ok", "ok", "failure", "warning", "ok", "warning", "failure", "failure"]
+    assert r.len() == want.len
+    for i in 0..want.len { assert r[i].status == want[i] }
+    assert r[2].error == "HTTP 404" && r[2].code == 404
+    assert r[4].final_url == "https://example.com/good"
+    assert r[5].error.contains("could not check")
+    assert r[7].error.contains("redirects")
+}
+
+test "a redirect to a private or plain address is not followed" {
+    let r = asked(["inside", "plain"])?
+    assert r[0].status == "warning" && r[0].error.contains("public host") && r[0].final_url == "https://example.com/inside"
+    assert r[1].status == "warning" && r[1].error.contains("https")
+    for bad in ["https://localhost/", "https://127.0.0.1/", "https://[::1]/", "https://2130706433/", "https://a:b@example.com/", "https://db.internal/", "file:///etc/passwd", "https://example.com/a b"] {
+        assert refused_target(bad) is .Some(_)
+    }
+    assert refused_target("https://example.com/a?b=c") is .None
+}
+
+test "one page is asked once and more than one batch works" {
+    let names: Vec<str> = ["good", "good"]
+    for i in 0..210 { names.push("$i/good") }
+    let r = asked(names[..])?
+    assert r.len() == 211
+    for x in r { assert x.status == "ok" }
+}
+
+test "the audit report lists what needs attention" {
+    let r = asked(["good", "gone"])?
+    let v = std.json.Value.parse(audit_report("2026-01-01T00:00:00Z", r))?
+    assert text_at(v, "schema_version") == Option.Some(AUDIT_SCHEMA)
+    let page = audit_markdown(r)
+    assert page.contains("- failure: 1\n- ok: 1\n") && page.contains("| gone | Official | 2 | failure | HTTP 404 |")
+}

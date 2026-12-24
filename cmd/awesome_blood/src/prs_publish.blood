@@ -1,0 +1,198 @@
+/// `prs publish`: sets the status and the comment on each checked pull request. The report
+/// comes from another job of the same workflow and is still read as untrusted: every field is
+/// checked before it reaches an API path or a comment.
+namespace awesome_blood
+
+const GATE_CONTEXT: str = "Blood Contribution Gate"
+const COMMENT_MARKER: str = "<!-- awesome-blood-contribution-gate -->"
+const COMMENT_AUTHOR: str = "github-actions[bot]"
+const MAX_REASONS_SHOWN: u64 = 12
+const MAX_COMMENT_CHARS: u64 = 6000
+
+/// One checked item of the report.
+pub struct Verdict {
+    pub number: u64,
+    pub head_sha: str,
+    pub passed: bool,
+    pub reasons: Vec<str>,
+    pub entries: u64,
+}
+
+priv fn is_known_section(s: str) -> bool {
+    for known in SECTIONS { if known == s { return true } }
+    false
+}
+
+pub fn read_verdict(v: std.json.Value) -> Verdict fails { Unread } {
+    let number = number_at(v, "pr_number") ?? 0
+    if number == 0 { fail Unread { why: "report contains an invalid pull request number" } }
+    let bad = "report for PR #$number contains"
+    let head_sha = text_at(v, "head_sha") ?? ""
+    let state = text_at(v, "state") ?? ""
+    if !is_login(text_at(v, "author") ?? "") { fail Unread { why: "$bad an invalid author" } }
+    if !is_sha(head_sha) { fail Unread { why: "$bad an invalid head SHA" } }
+    if !is_repository(text_at(v, "head_repository") ?? "") { fail Unread { why: "$bad an invalid head repository" } }
+    if state != "success" && state != "failure" { fail Unread { why: "$bad an invalid state" } }
+    let .Some(found) = items_of(value_at(v, "failure_reasons")) else { fail Unread { why: "$bad invalid failure reasons" } }
+    if found.len() > 40 { fail Unread { why: "$bad invalid failure reasons" } }
+    let reasons: Vec<str> = []
+    for r in found {
+        let .Some(line) = r.as_str() else { fail Unread { why: "$bad invalid failure reasons" } }
+        reasons.push(line)
+    }
+    let .Some(entries) = items_of(value_at(v, "changed_entries")) else { fail Unread { why: "$bad invalid changed entries" } }
+    if entries.len() > 50 { fail Unread { why: "$bad invalid changed entries" } }
+    for e in entries {
+        let name = text_at(e, "name") ?? ""
+        let url = text_at(e, "url") ?? ""
+        if !is_known_section(text_at(e, "section") ?? "") || name.is_empty() || url.is_empty() { fail Unread { why: "$bad a malformed changed entry" } }
+        if blood_resource.char_count(name) > 200 || blood_resource.char_count(url) > 1000 || blood_resource.has_control(name) || blood_resource.has_control(url) {
+            fail Unread { why: "$bad unsafe changed-entry text" }
+        }
+    }
+    Verdict { number, head_sha: std.text.lower(head_sha), passed: state == "success", reasons, entries: entries.len() }
+}
+
+pub fn read_verdicts(body: str) -> Vec<Verdict> fails { Unread } {
+    let v = try { std.json.Value.parse(body)? } catch { _ => fail Unread { why: "the validation report is not JSON" } }
+    if text_at(v, "schema_version") != Option.Some(REPORT_SCHEMA) { fail Unread { why: "validation report has an unsupported schema" } }
+    let .Some(items) = items_of(value_at(v, "results")) else { fail Unread { why: "validation report results are not a list" } }
+    let out: Vec<Verdict> = []
+    for item in items { out.push(read_verdict(item)?) }
+    out
+}
+
+/// A failing verdict for the pull request that started the workflow, built from the event.
+/// Used when the report is missing or refused, so that pull request never keeps an old pass.
+priv fn event_verdict() -> Option<Verdict> needs { std.sys.Env } {
+    let number = try { env_text("FALLBACK_PR_NUMBER").parse_u64()? } catch { _ => return .None }
+    let head_sha = env_text("FALLBACK_HEAD_SHA")
+    if number == 0 || !is_sha(head_sha) || !is_login(env_text("FALLBACK_AUTHOR")) || !is_repository(env_text("FALLBACK_HEAD_REPOSITORY")) { return .None }
+    .Some(Verdict {
+        number,
+        head_sha: std.text.lower(head_sha),
+        passed: false,
+        reasons: ["trusted automation could not produce a validation report; inspect the workflow log before retrying"],
+        entries: 0,
+    })
+}
+
+pub fn comment_body(v: Verdict, repository: str, run_url: str) -> str {
+    let verdict = if v.passed { "passed" } else { "failed" }
+    let noun = if v.entries == 1 { "entry" } else { "entries" }
+    let out = "$COMMENT_MARKER\n### Blood contribution gate: $verdict\n\n"
+    out.push("Trusted catalog validation inspected this pull request's README as data only and found ${v.entries} added or materially changed $noun.\n\n")
+    if v.passed {
+        out.push("Catalog structure, entry format, duplicate detection, section placement, URL policy, and alphabetical inputs passed offline validation.\n")
+    } else {
+        out.push("Please correct the catalog findings below; the status remains failing until a trusted rerun passes.\n\n")
+        let shown: u64 = 0
+        for r in v.reasons {
+            if shown == MAX_REASONS_SHOWN { break }
+            // As code, so that a name in the list cannot link anywhere or notify a person.
+            out.push("- `${plain_line(r, 420)}`\n")
+            shown += 1
+        }
+        if v.reasons.len() > shown { out.push("- plus ${v.reasons.len() - shown} additional finding(s)\n") }
+        if v.reasons.is_empty() { out.push("- The validation report did not include a specific finding; inspect the workflow log.\n") }
+    }
+    out.push("\nThis automation never checks out or executes pull-request code. It validates markdown structure and policy offline; reachability is covered separately by the scheduled link audit.\n")
+    out.push("See [CONTRIBUTING.md](https://github.com/$repository/blob/HEAD/CONTRIBUTING.md) and the [workflow run]($run_url).")
+    first_chars(out, MAX_COMMENT_CHARS)
+}
+
+/// Our earlier comment. Only one written by the workflow account counts, so a person cannot
+/// plant the marker and have their comment edited.
+priv fn our_comment(repository: str, number: u64) -> Option<(u64, str)> needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    for item in github_list("/repos/$repository/issues/$number/comments", 10)? {
+        if text_at(value_at(item, "user"), "login") != Option.Some(COMMENT_AUTHOR) { continue }
+        let body = text_at(item, "body") ?? ""
+        if !body.contains(COMMENT_MARKER) { continue }
+        if number_at(item, "id") is .Some(id) { return .Some((id, body)) }
+    }
+    .None
+}
+
+priv fn publish_comment(repository: str, v: Verdict, run_url: str, dry_run: bool) needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { NoAnswer } {
+    let body = comment_body(v, repository, run_url)
+    match our_comment(repository, v.number)? {
+        .None => {
+            if v.passed && v.entries == 0 { say("Skipped contribution comment for PR #${v.number}: passing non-catalog pull request") }
+            else if dry_run { say("Dry run: would create the contribution comment for PR #${v.number}") }
+            else {
+                github_send("POST", "/repos/$repository/issues/${v.number}/comments", [("body", body)])?
+                say("Created contribution comment for PR #${v.number}")
+            }
+        },
+        .Some((id, old)) => {
+            if old == body { say("Unchanged contribution comment for PR #${v.number}") }
+            else if dry_run { say("Dry run: would update the contribution comment for PR #${v.number}") }
+            else {
+                github_send("PATCH", "/repos/$repository/issues/comments/$id", [("body", body)])?
+                say("Updated contribution comment for PR #${v.number}")
+            }
+        },
+    }
+}
+
+/// True when the pull request is open and still at the commit that was checked.
+pub fn is_current(repository: str, number: u64, head_sha: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { NoAnswer } {
+    let .Some(now) = pull_now(repository, number)? else {
+        say("Skipped PR #$number: closed before publication")
+        return false
+    }
+    if now.head_sha != head_sha {
+        say("Skipped PR #$number: head changed before publication")
+        return false
+    }
+    true
+}
+
+priv fn publish_one(repository: str, v: Verdict, run_url: str, dry_run: bool) needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { NoAnswer } {
+    if !is_current(repository, v.number, v.head_sha)? { return }
+    let state = if v.passed { "success" } else { "failure" }
+    if status_now(repository, v.head_sha, GATE_CONTEXT)? == Option.Some(state.clone()) {
+        say("Unchanged $GATE_CONTEXT for PR #${v.number}: $state")
+    } else if dry_run {
+        say("Dry run: would publish $GATE_CONTEXT for PR #${v.number}: $state")
+    } else {
+        set_status(repository, v.head_sha, GATE_CONTEXT, state, "Catalog contribution requirements ${if v.passed { "passed" } else { "failed" }}", run_url)?
+        say("Published $GATE_CONTEXT for PR #${v.number}: $state")
+    }
+    publish_comment(repository, v, run_url, dry_run)?
+}
+
+/// Writing to GitHub is left to the workflow; a person runs with `--dry-run`.
+pub fn may_write(dry_run: bool) -> bool needs { std.sys.Env } { dry_run || env_text("GITHUB_ACTIONS") == "true" }
+
+pub fn prs_publish(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env } fails { Usage, Unread } {
+    let options = Options.parse(words, ["--repository", "--report", "--run-url"], ["--dry-run"])?
+    if !options.operands.is_empty() { fail Usage { why: "prs publish takes no plain arguments" } }
+    let .Some(path) = options.value("--report") else { fail Usage { why: "--report is needed" } }
+    let repository = repository_option(options)?
+    let run_url = options.value("--run-url") ?? env_text("SWEEP_RUN_URL")
+    let dry_run = options.has("--dry-run")
+    let verdicts = try { read_verdicts(read_file(path)?)? } catch {
+        Unread { why } => {
+            let .Some(failing) = event_verdict() else { fail Unread { why } }
+            say_error("Validation report unavailable; publishing a failing result for the pull request of this event: $why")
+            let only: Vec<Verdict> = [failing]
+            only
+        },
+    }
+    if github_token().is_empty() { fail Unread { why: "GITHUB_TOKEN is required" } }
+    if !is_run_url(run_url) { fail Unread { why: "--run-url or SWEEP_RUN_URL must be the github.com workflow-run URL" } }
+    if !may_write(dry_run) { fail Unread { why: "use --dry-run locally; publication is limited to GitHub Actions" } }
+    let failures: u64 = 0
+    for v in verdicts {
+        try { publish_one(repository, v, run_url, dry_run)? } catch {
+            NoAnswer { why } => {
+                failures += 1
+                say_error("ERROR: could not publish PR #${v.number}: $why")
+            },
+        }
+    }
+    if failures > 0 { fail Unread { why: "publication failed for $failures pull request(s)" } }
+    say("Publication complete for ${verdicts.len()} pull request(s).")
+    0
+}

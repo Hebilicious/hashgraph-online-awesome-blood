@@ -1,0 +1,238 @@
+/// Tests for the pull request and star commands. A stand-in answers for `gh`; it refuses a call
+/// that shows the token, runs inside the checkout, or asks for anything not listed here.
+namespace awesome_blood
+
+const HEAD: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const BASE: str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const SECRET: str = "tok-secret-1"
+const RUN: str = "https://github.com/owner/list/actions/runs/123"
+
+fn pull_json(number: u64, login: str, kind: str, sha: str) -> str {
+    "{\"number\":$number,\"state\":\"open\",\"user\":{\"login\":\"$login\",\"type\":\"$kind\"},\"head\":{\"sha\":\"$sha\",\"repo\":{\"full_name\":\"fork/list\"}},\"base\":{\"sha\":\"$BASE\"}}"
+}
+
+fn file_json(body: str) -> str {
+    let raw = std.bytes.of_str(body)
+    let packed: Vec<u8> = []
+    for _ in 0..std.enc.base64_encoded_len(raw.len(), .Standard) { packed.push(0) }
+    let _n = std.enc.base64_encode_into(raw, .Standard, mut packed[..])
+    "{\"type\":\"file\",\"encoding\":\"base64\",\"content\":\"${std.text.from_utf8_lossy(packed)}\"}"
+}
+
+fn index_of(body: str) -> str { try { build_index(check_catalog(body).entries)? } catch { _ => "" } }
+
+fn report_json(state: str, sha: str, repository: str, reasons: str) -> str {
+    "{\"schema_version\":\"$REPORT_SCHEMA\",\"results\":[{\"pr_number\":7,\"author\":\"Person\",\"head_sha\":\"$sha\",\"head_repository\":\"$repository\",\"state\":\"$state\",\"failure_reasons\":$reasons,\"changed_entries\":[{\"section\":\"Official\",\"name\":\"One\",\"url\":\"https://github.com/example/one\"}]}]}"
+}
+
+fn has(where: str, word: str) -> bool { where == word || where.starts_with("$word ") || where.contains(" $word ") || where.ends_with(" $word") }
+
+/// `how` names what is unusual about this GitHub.
+layer FakeGitHub(how: str): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let bad = std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "gh: $SECRET Not Found (HTTP 404)" }
+        let line = std.text.join(cmd.args, " ")
+        if cmd.program != "gh" || cmd.cwd != "/" || line.contains(SECRET) || cmd.args.len() < 4 { return bad }
+        if cmd.env is .Some(vars) {
+            let given = false
+            for v in vars { if v == "GH_TOKEN=$SECRET" { given = true } }
+            if !given { return bad }
+        } else { return bad }
+        let path = cmd.args[3].clone()
+        let write = cmd.args[2] != "GET"
+        let head_list = readme("Official", [row("Alpha"), row("Beta")], true)
+        let body = if write {
+            if !path.ends_with("/statuses/$HEAD") && path != "/repos/owner/list/issues/7/comments" && path != "/repos/owner/list/issues/comments/5" { return bad }
+            "{}"
+        } else if path.starts_with("/repos/owner/list/pulls?state=open") {
+            if has(how, "bot") { "[${pull_json(7, "helper[bot]", "Bot", HEAD)}]" } else { "[${pull_json(7, "Person", "User", HEAD)}]" }
+        } else if path == "/repos/owner/list/pulls/7" {
+            if has(how, "down") { return bad }
+            if has(how, "closed") { "{\"number\":7,\"state\":\"closed\"}" }
+            else { pull_json(7, "Person", "User", if has(how, "moved") { BASE } else { HEAD }) }
+        } else if path == "/repos/owner/list/contents/README.md?ref=$BASE" { file_json(readme("Official", [row("Alpha")], true)) }
+        else if path == "/repos/fork/list/contents/README.md?ref=$HEAD" { file_json(if has(how, "broken") { "# Nothing\n" } else { head_list }) }
+        else if path == "/repos/fork/list/contents/blood.json?ref=$HEAD" { file_json(if has(how, "stale") { "{}\n" } else { index_of(head_list) }) }
+        else if path.contains("/statuses?") {
+            if has(how, "set") { "[{\"context\":\"Other\",\"state\":\"failure\"},{\"context\":\"$GATE_CONTEXT\",\"state\":\"success\"},{\"context\":\"$STAR_CONTEXT\",\"state\":\"success\"}]" } else { "[]" }
+        } else if path.contains("/issues/7/comments") {
+            if has(how, "planted") { "[{\"id\":4,\"user\":{\"login\":\"Person\"},\"body\":\"$COMMENT_MARKER\"}]" }
+            else if has(how, "ours") { "[{\"id\":4,\"user\":{\"login\":\"Person\"},\"body\":\"$COMMENT_MARKER\"},{\"id\":5,\"user\":{\"login\":\"github-actions[bot]\"},\"body\":\"$COMMENT_MARKER old\"}]" }
+            else { "[]" }
+        } else if path.contains("/stargazers") {
+            if has(how, "bot") || has(how, "limited") { return bad }
+            if has(how, "starred") { "[{\"login\":\"other\"},{\"starred_at\":\"x\",\"user\":{\"login\":\"PERSON\"}}]" } else { "[{\"login\":\"other\"}]" }
+        } else if path.starts_with("/users/Person/starred") {
+            if has(how, "starred") { "[{\"full_name\":\"Owner/List\"}]" } else { "[]" }
+        } else { return bad }
+        std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stdout: body, stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn pid() -> u32 { 1u32 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(_code: u8) { () }
+}
+
+fn printed() -> str needs { std.sys.Stdio.CaptureControl } {
+    "${std.text.from_utf8_lossy(std.sys.Stdio.Capture.stdout_bytes())}${std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes())}"
+}
+
+/// The exit code and everything one command printed.
+fn told(how: str, report: str, words: [str]) -> (u8, str) {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Env.Test, FakeGitHub(how.clone()) } {
+        std.sys.Env.Test.set("GITHUB_TOKEN", SECRET)
+        std.sys.Env.Test.set("GITHUB_ACTIONS", if has(how, "local") { "" } else { "true" })
+        std.sys.Env.Test.set("GITHUB_REPOSITORY", "owner/list")
+        std.sys.Env.Test.set("SWEEP_RUN_URL", RUN)
+        std.sys.Env.Test.set("STAR_GATE_RUN_URL", RUN)
+        if has(how, "event") {
+            std.sys.Env.Test.set("FALLBACK_PR_NUMBER", "7")
+            std.sys.Env.Test.set("FALLBACK_HEAD_SHA", HEAD)
+            std.sys.Env.Test.set("FALLBACK_AUTHOR", "Person")
+            std.sys.Env.Test.set("FALLBACK_HEAD_REPOSITORY", "fork/list")
+        }
+        if !report.is_empty() { try { std.sys.write_text("report.json", report)? } catch { _ => return (99, "no file") } }
+        let given: Vec<str> = []
+        for w in words { given.push(w.clone()) }
+        let code = answer(given)
+        (code, printed())
+    }
+}
+
+fn checked(how: str) -> PullResult {
+    provide { std.sys.Env.Test, FakeGitHub(how.clone()) } {
+        std.sys.Env.Test.set("GITHUB_TOKEN", SECRET)
+        validate_pull("owner/list", PullRequest { number: 7, author: "Person", head_sha: HEAD, base_sha: BASE, head_repository: "fork/list", by_bot: false })
+    }
+}
+
+fn is_refused(body: str) -> bool { (try read_verdicts(body)) is .Err(_) }
+
+test "a pull request is read with its commit in lower case" {
+    let .Some(p) = parse_pull(std.json.Value.parse(pull_json(7, "Person", "User", std.text.upper(HEAD)))?)? else { assert false; return }
+    assert p.head_sha == HEAD && p.author == "Person" && !p.is_automation()
+    let .Some(b) = parse_pull(std.json.Value.parse(pull_json(7, "helper[bot]", "Bot", HEAD))?)? else { assert false; return }
+    assert b.is_automation()
+    assert (try parse_pull(std.json.Value.parse(pull_json(7, "Person", "User", "not-a-sha"))?)) is .Err(_)
+    assert (try parse_pull(std.json.Value.parse(pull_json(7, "../x", "User", HEAD))?)) is .Err(_)
+}
+
+test "names and addresses that reach GitHub are checked" {
+    assert is_repository("owner/list.x")
+    for bad in ["bad/repository/extra", "owner", "/x", "x/", "a/..", "a b/c", ""] { assert !is_repository(bad) }
+    assert is_run_url(RUN)
+    for bad in ["https://github.com/a/b/actions/runs/", "https://github.com/a/b/actions/runs/1)x", "http://github.com/a/b/actions/runs/1", "https://example.com/a/b/actions/runs/1"] { assert !is_run_url(bad) }
+}
+
+test "a file is read at one exact commit and the token stays hidden" {
+    provide { std.sys.Env.Test, FakeGitHub("") } {
+        std.sys.Env.Test.set("GITHUB_TOKEN", SECRET)
+        assert content_file("owner/list", "README.md", BASE)?.starts_with("# Fixture")
+        assert (try content_file("owner/list", "README.md", "main")) is .Err(_)
+        let .Err(NoAnswer { why }) = (try content_file("owner/list", "OTHER.md", BASE)) else { assert false; return }
+        assert why.contains("HTTP 404") && !why.contains(SECRET)
+    }
+}
+
+test "a pull request passes only with a valid list and its own index" {
+    let good = checked("")
+    assert good.passed && good.reasons.is_empty()
+    assert good.changed.len() == 1 && good.changed[0].name == "Beta"
+    let stale = checked("stale")
+    assert !stale.passed && stale.reasons.len() == 1 && stale.reasons[0].contains("blood.json is not")
+    let broken = checked("broken")
+    assert !broken.passed && !broken.reasons.is_empty()
+}
+
+test "the report and its summary show each result" {
+    let results: Vec<PullResult> = [checked("stale")]
+    let read = read_verdicts(pulls_report("owner/list", "2026-01-01T00:00:00Z", results))?
+    assert read.len() == 1 && !read[0].passed && read[0].entries == 1 && read[0].number == 7
+    assert pulls_markdown(results).contains("blood.json is not")
+    let none: Vec<PullResult> = []
+    assert !pulls_markdown(none).is_empty()
+}
+
+test "a changed report is refused" {
+    assert !is_refused(report_json("failure", HEAD, "fork/list", "[\"x\"]"))
+    assert is_refused(report_json("failure", "zz", "fork/list", "[]"))
+    assert is_refused(report_json("failure", HEAD, "not/a/repo", "[]"))
+    assert is_refused(report_json("maybe", HEAD, "fork/list", "[]"))
+    assert is_refused(report_json("failure", HEAD, "fork/list", "[1]"))
+    assert is_refused("{\"schema_version\":\"other\",\"results\":[]}")
+    assert is_refused("not json")
+}
+
+test "text from a pull request cannot act inside the comment" {
+    let clean = plain_line("<script> `x`\n\talert(1)</script>", 200)
+    for bad in ["<", ">", "`", "\n"] { assert !clean.contains(bad) }
+    let long = ""
+    for _ in 0..500 { long.push("wide ") }
+    let reasons: Vec<str> = ["<bad> @someone [link](https://example.test)"]
+    for _ in 0..30 { reasons.push(long.clone()) }
+    let body = comment_body(Verdict { number: 7, head_sha: HEAD, passed: false, reasons, entries: 1 }, "owner/list", RUN)
+    assert body.starts_with(COMMENT_MARKER) && !body.contains("<bad>")
+    assert body.contains("- `‹bad› @someone [link](https://example.test)`\n")
+    assert blood_resource.char_count(body) <= MAX_COMMENT_CHARS
+}
+
+test "a result is published once" {
+    let words: [str; 4] = ["prs", "publish", "--report", "report.json"]
+    let pass = report_json("success", HEAD, "fork/list", "[]")
+    let (code, text) = told("", pass, words[..])
+    assert code == 0 && text.contains("Published $GATE_CONTEXT for PR #7: success") && text.contains("Created contribution comment")
+    let (_, again) = told("set ours", pass, words[..])
+    assert again.contains("Unchanged $GATE_CONTEXT") && again.contains("Updated contribution comment")
+    let (_, planted) = told("planted", pass, words[..])
+    assert planted.contains("Created contribution comment")
+}
+
+test "a result for an older commit is not published" {
+    let words: [str; 4] = ["prs", "publish", "--report", "report.json"]
+    let pass = report_json("success", HEAD, "fork/list", "[]")
+    let (_, moved) = told("moved", pass, words[..])
+    assert moved.contains("head changed before publication") && !moved.contains("Published")
+    let (_, closed) = told("closed", pass, words[..])
+    assert closed.contains("closed before publication") && !closed.contains("Published")
+    let (code, down) = told("down", pass, words[..])
+    assert code == 1 && !down.contains("Published") && !down.contains(SECRET)
+}
+
+test "a missing report fails the pull request of the event" {
+    let words: [str; 4] = ["prs", "publish", "--report", "report.json"]
+    let (code, text) = told("event", "", words[..])
+    assert code == 0 && text.contains("Published $GATE_CONTEXT for PR #7: failure")
+    let (none, other) = told("", "", words[..])
+    assert none == 1 && !other.contains("Published")
+}
+
+test "nothing is published away from the workflow" {
+    let pass = report_json("success", HEAD, "fork/list", "[]")
+    let (code, text) = told("local", pass, ["prs", "publish", "--report", "report.json"])
+    assert code == 1 && text.contains("--dry-run") && !text.contains("Published")
+    let (dry, shown) = told("local", pass, ["prs", "publish", "--report", "report.json", "--dry-run"])
+    assert dry == 0 && shown.contains("Dry run: would publish") && !shown.contains("Published")
+}
+
+test "a star is found in either list" {
+    let (code, text) = told("starred", "", ["stars", "check"])
+    assert code == 0 && text.contains("Published $STAR_CONTEXT for PR #7: success")
+    let (_, without) = told("", "", ["stars", "check"])
+    assert without.contains("Published $STAR_CONTEXT for PR #7: failure")
+    let (_, own) = told("limited starred", "", ["stars", "check"])
+    assert own.contains("trying the public list") && own.contains("for PR #7: success")
+    let (_, neither) = told("limited", "", ["stars", "check"])
+    assert neither.contains("for PR #7: failure")
+}
+
+test "an app needs no star and a changed pull request gets no status" {
+    let (code, text) = told("bot", "", ["stars", "check"])
+    assert code == 0 && text.contains("for PR #7: success") && !text.contains("stargazer")
+    let (_, moved) = told("starred moved", "", ["stars", "check"])
+    assert !moved.contains("Published")
+    let (_, set) = told("starred set", "", ["stars", "check"])
+    assert set.contains("Unchanged $STAR_CONTEXT")
+    let (_, other) = told("starred", "", ["stars", "check", "--author", "nobody"])
+    assert other.contains("No matching open pull requests")
+}

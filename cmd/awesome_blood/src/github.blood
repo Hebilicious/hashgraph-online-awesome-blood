@@ -1,0 +1,292 @@
+/// Reading and writing GitHub. Every call starts `gh api` with a fixed list of arguments and
+/// no shell. The token travels in the environment of that one process: it is never an
+/// argument, and no message shows it or repeats what GitHub answered.
+namespace awesome_blood
+
+const CALL_LIMIT_NS: u64 = 30_000_000_000
+const MAX_ANSWER_BYTES: u64 = 4_194_304
+const MAX_README_BYTES: u64 = 1_048_576
+const PAGE_SIZE: u64 = 100
+
+/// Why GitHub gave no usable answer.
+pub struct NoAnswer { pub why: str }
+
+pub struct PullRequest {
+    pub number: u64,
+    pub author: str,
+    pub head_sha: str,
+    pub base_sha: str,
+    pub head_repository: str,
+    pub by_bot: bool,
+}
+
+pub fn PullRequest.is_automation(p: PullRequest) -> bool { p.by_bot || p.author.ends_with("[bot]") }
+
+priv fn is_word_byte(b: u8) -> bool { std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) }
+
+/// "owner/name" with the characters GitHub allows.
+pub fn is_repository(s: str) -> bool {
+    let slashes: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '/' { slashes += 1 }
+        else if !(is_word_byte(b) || b == '_' || b == '.' || b == '-') { return false }
+    }
+    slashes == 1 && !s.starts_with("/") && !s.ends_with("/") && !s.contains("..") && !s.contains("./") && !s.contains("/.")
+}
+
+/// A user name, or an app name that ends in `[bot]`.
+pub fn is_login(s: str) -> bool {
+    let name = if s.ends_with("[bot]") { s[..s.len() - 5].clone() } else { s.clone() }
+    if name.is_empty() || name.len() > 100 || name.starts_with("-") { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !(is_word_byte(b) || b == '-') { return false }
+    }
+    true
+}
+
+/// A full commit id.
+pub fn is_sha(s: str) -> bool {
+    if s.len() != 40 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(std.text.is_ascii_digit(b) || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')) { return false }
+    }
+    true
+}
+
+/// An API path that stays on the API: absolute, with no step up and nothing `gh` would expand.
+pub fn is_api_path(s: str) -> bool {
+    if !s.starts_with("/") || s.starts_with("//") || s.contains("..") { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b <= ' ' || b >= 127 || b == '{' || b == '}' || b == '#' || b == '\\' { return false }
+    }
+    true
+}
+
+/// The first `limit` characters.
+pub fn first_chars(s: str, limit: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        if n == limit { break }
+        out.push_char(c)
+        n += 1
+    }
+    out
+}
+
+/// Text from outside, made fit for one line of a report: no control characters, no markup.
+pub fn plain_line(s: str, limit: u64) -> str {
+    let spaced = ""
+    for c in s.chars() {
+        if c < 32 || c == 127 { spaced.push(" ") }
+        else if c == '<' { spaced.push("‹") }
+        else if c == '>' { spaced.push("›") }
+        else if c == '`' { spaced.push("'") }
+        else { spaced.push_char(c) }
+    }
+    let words: Vec<str> = []
+    for w in std.text.split_whitespace(spaced) { words.push(w.clone()) }
+    first_chars(std.text.join(words, " "), limit)
+}
+
+/// The value of an environment variable without spaces around it; empty when it is not set.
+pub fn env_text(name: str) -> str needs { std.sys.Env } {
+    if std.sys.Env.var(name) is .Some(v) { std.text.trim(v).clone() } else { "" }
+}
+
+/// The token for the calls of this run.
+pub fn github_token() -> str needs { std.sys.Env } {
+    let given = env_text("GITHUB_TOKEN")
+    if given.is_empty() { env_text("GH_TOKEN") } else { given }
+}
+
+/// The status code in the last line `gh` prints for a refused call: "gh: Not Found (HTTP 404)".
+priv fn status_in(message: str) -> str {
+    if (try message.rfind("(HTTP ")) is .Ok(at) {
+        let from = at + 6
+        if from + 3 <= message.len() {
+            let digits = true
+            for i in from..from + 3 { if !std.text.is_ascii_digit(message.byte(i)) { digits = false } }
+            if digits { return "HTTP ${message[from..from + 3]}" }
+        }
+    }
+    "no answer"
+}
+
+priv fn call(method: str, path: str, fields: Vec<(str, str)>) -> std.json.Value needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    if !is_api_path(path) { fail NoAnswer { why: "refused an unsafe GitHub API path" } }
+    let what = "GitHub API $method $path"
+    let cmd = std.sys.command("gh")
+    cmd.args = ["api", "--method", method.clone(), path.clone()]
+    for f in fields {
+        cmd.args.push("--raw-field")
+        cmd.args.push("${f.0}=${f.1}")
+    }
+    // Away from the checkout, with nothing from this process but what `gh` needs.
+    cmd.cwd = "/"
+    cmd.env = Option.Some([
+        "GH_TOKEN=${github_token()}",
+        "GH_HOST=github.com",
+        "GH_PROMPT_DISABLED=1",
+        "GH_NO_UPDATE_NOTIFIER=1",
+        "GH_CONFIG_DIR=/nonexistent",
+        "NO_COLOR=1",
+        "PATH=${env_text("PATH")}",
+    ])
+    cmd.timeout_ns = CALL_LIMIT_NS
+    let ran = try { std.sys.Process.run_status(cmd)? } catch { _ => fail NoAnswer { why: "$what failed: gh did not start or took too long" } }
+    if ran.timed_out { fail NoAnswer { why: "$what failed: no answer in time" } }
+    if !(ran.status is .Code { code: 0 }) { fail NoAnswer { why: "$what failed: ${status_in(ran.stderr)}" } }
+    if ran.stdout.len() > MAX_ANSWER_BYTES { fail NoAnswer { why: "$what exceeded $MAX_ANSWER_BYTES bytes" } }
+    try { std.json.Value.parse(ran.stdout)? } catch { _ => fail NoAnswer { why: "$what returned invalid JSON" } }
+}
+
+pub fn github_get(path: str) -> std.json.Value needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    call("GET", path, [])?
+}
+
+pub fn github_send(method: str, path: str, fields: Vec<(str, str)>) needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    let _answer = call(method, path, fields)?
+}
+
+/// Every item of a list, page by page, up to `max_pages`.
+pub fn github_list(path: str, max_pages: u64) -> Vec<std.json.Value> needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    let out: Vec<std.json.Value> = []
+    let joint = if path.contains("?") { "&" } else { "?" }
+    for page in 1..max_pages + 1 {
+        let answer = github_get("$path${joint}per_page=$PAGE_SIZE&page=$page")?
+        let .Some(items) = items_of(answer) else { fail NoAnswer { why: "GitHub returned something other than a list for $path" } }
+        let n = items.len()
+        for item in items { out.push(item.clone()) }
+        if n < PAGE_SIZE { return out }
+    }
+    fail NoAnswer { why: "the list at $path is longer than $max_pages pages" }
+}
+
+/// The text at a key, or nothing when the key is missing or holds something else.
+pub fn text_at(v: std.json.Value, key: str) -> Option<str> {
+    if (try v.get(key)) is .Ok(found) { found.as_str() } else { .None }
+}
+
+pub fn number_at(v: std.json.Value, key: str) -> Option<u64> {
+    if (try v.get(key)) is .Ok(found) { found.as_u64() } else { .None }
+}
+
+pub fn value_at(v: std.json.Value, key: str) -> std.json.Value {
+    if (try v.get(key)) is .Ok(found) { found.clone() } else { std.json.Value.Null }
+}
+
+/// The items of a JSON list, or nothing when the value is something else.
+pub fn items_of(v: std.json.Value) -> Option<Vec<std.json.Value>> {
+    let .List { items } = v else { return .None }
+    let out: Vec<std.json.Value> = []
+    for i in 0..items.len() { out.push(items[i].clone()) }
+    .Some(out)
+}
+
+/// One file at an exact commit.
+pub fn content_file(repository: str, path: str, sha: str) -> str needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    if !is_sha(sha) { fail NoAnswer { why: "$path needs an exact 40-character commit" } }
+    if !is_repository(repository) { fail NoAnswer { why: "repository must be an owner/repository pair" } }
+    let answer = github_get("/repos/$repository/contents/$path?ref=$sha")?
+    if text_at(answer, "type") != Option.Some("file") { fail NoAnswer { why: "$repository/$path is not a file" } }
+    // GitHub leaves the content out of the answer for a file above one megabyte.
+    if text_at(answer, "encoding") != Option.Some("base64") { fail NoAnswer { why: "$repository/$path exceeds $MAX_README_BYTES bytes" } }
+    let packed = ""
+    for piece in std.text.split_whitespace(text_at(answer, "content") ?? "") { packed.push(piece) }
+    let raw = try { std.enc.base64_decode_vec_with(std.bytes.of_str(packed), .Standard, .Strict)? } catch { _ => fail NoAnswer { why: "could not decode $repository/$path" } }
+    if raw.len() > MAX_README_BYTES { fail NoAnswer { why: "$repository/$path exceeds $MAX_README_BYTES bytes" } }
+    try { std.text.from_utf8(raw)? } catch { _ => fail NoAnswer { why: "$repository/$path is not UTF-8" } }
+}
+
+/// Reads one pull request. `None` when it is closed.
+pub fn parse_pull(v: std.json.Value) -> Option<PullRequest> fails { NoAnswer } {
+    if !(v is .Object { .. }) || (text_at(v, "state") ?? "open") != "open" { return .None }
+    let number = number_at(v, "number") ?? 0
+    if number == 0 { fail NoAnswer { why: "pull request payload has an invalid number" } }
+    let user = value_at(v, "user")
+    let head = value_at(v, "head")
+    let author = text_at(user, "login") ?? ""
+    let head_sha = text_at(head, "sha") ?? ""
+    let base_sha = text_at(value_at(v, "base"), "sha") ?? ""
+    let head_repository = text_at(value_at(head, "repo"), "full_name") ?? ""
+    if !is_login(author) { fail NoAnswer { why: "pull request #$number has an invalid author login" } }
+    if !is_sha(head_sha) { fail NoAnswer { why: "pull request #$number has an invalid head SHA" } }
+    if !is_sha(base_sha) { fail NoAnswer { why: "pull request #$number has an invalid base SHA" } }
+    if !is_repository(head_repository) { fail NoAnswer { why: "pull request #$number has no accessible head repository" } }
+    .Some(PullRequest {
+        number,
+        author,
+        head_sha: std.text.lower(head_sha),
+        base_sha: std.text.lower(base_sha),
+        head_repository,
+        by_bot: text_at(user, "type") == Option.Some("Bot"),
+    })
+}
+
+pub fn pull_now(repository: str, number: u64) -> Option<PullRequest> needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    parse_pull(github_get("/repos/$repository/pulls/$number")?)?
+}
+
+/// The open pull requests, or only the one asked for.
+pub fn open_pulls(repository: str, only: Option<u64>) -> Vec<PullRequest> needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    let out: Vec<PullRequest> = []
+    if only is .Some(number) {
+        if pull_now(repository, number)? is .Some(p) { out.push(p) }
+        return out
+    }
+    for item in github_list("/repos/$repository/pulls?state=open", 20)? {
+        if parse_pull(item)? is .Some(p) { out.push(p) }
+    }
+    out
+}
+
+/// The latest state of one status on a commit.
+pub fn status_now(repository: str, sha: str, context: str) -> Option<str> needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    let answer = github_get("/repos/$repository/commits/$sha/statuses?per_page=100")?
+    let .Some(items) = items_of(answer) else { fail NoAnswer { why: "GitHub returned invalid commit statuses" } }
+    for item in items {
+        if text_at(item, "context") == Option.Some(context.clone()) { return text_at(item, "state") }
+    }
+    .None
+}
+
+pub fn set_status(repository: str, sha: str, context: str, state: str, description: str, run_url: str) needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    github_send("POST", "/repos/$repository/statuses/$sha", [
+        ("state", state.clone()),
+        ("target_url", run_url.clone()),
+        ("description", description.clone()),
+        ("context", context.clone()),
+    ])?
+}
+
+/// The address of a workflow run on github.com.
+pub fn is_run_url(s: str) -> bool {
+    if !s.starts_with("https://github.com/") { return false }
+    let tail = s[19..].clone()
+    let at = try { tail.find("/actions/runs/")? } catch { _ => return false }
+    let id = tail[at + 14..].clone()
+    if id.is_empty() || !is_repository(tail[..at]) { return false }
+    for i in 0..id.len() { if !std.text.is_ascii_digit(id.byte(i)) { return false } }
+    true
+}
+
+/// `--repository`, or the repository of the workflow.
+pub fn repository_option(options: Options) -> str needs { std.sys.Env } fails { Unread } {
+    let given = options.value("--repository") ?? env_text("GITHUB_REPOSITORY")
+    if !is_repository(given) { fail Unread { why: "repository must be an owner/repository pair" } }
+    given
+}
+
+/// `--pr-number`. Left out or empty means every open pull request.
+pub fn number_option(options: Options) -> Option<u64> fails { Usage } {
+    let given = options.value("--pr-number") ?? ""
+    if given.is_empty() { return .None }
+    let n = try { given.parse_u64()? } catch { _ => fail Usage { why: "--pr-number must be a positive integer" } }
+    if n == 0 { fail Usage { why: "--pr-number must be a positive integer" } }
+    .Some(n)
+}

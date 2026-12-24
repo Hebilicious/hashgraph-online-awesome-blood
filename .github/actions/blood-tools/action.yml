@@ -1,0 +1,23 @@
+name: Build the list's own tools
+description: >-
+  Installs the pinned Blood toolchain and builds the commands in cmd/awesome_blood from the
+  code that is checked out. Uses no cache, so nothing from another run can reach the build.
+
+outputs:
+  program:
+    description: Path of the built program.
+    value: ${{ steps.build.outputs.program }}
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-blood
+
+    - name: Build
+      id: build
+      shell: bash
+      run: |
+        set -euo pipefail
+        blood pkg fetch
+        blood build awesome_blood.main --release -o "$RUNNER_TEMP/awesome_blood"
+        echo "program=$RUNNER_TEMP/awesome_blood" >> "$GITHUB_OUTPUT"
