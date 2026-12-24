@@ -7,4 +7,7 @@ Package {
     deps: [
         Dep { name: "blood_resource", source: .Path { path: "../../pkg/blood_resource" } }
     ]
+    test_deps: [
+        Dep { name: "repo_rules", source: .Path { path: "../../pkg/repo_rules" } }
+    ]
 }

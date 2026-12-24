@@ -1,6 +1,6 @@
 /// Packages in this repository: the reusable manifest specification and the tools that
 /// keep the catalog healthy.
 Workspace {
-    members: ["pkg/blood_resource", "cmd/awesome_blood"]
+    members: ["pkg/blood_resource", "pkg/repo_rules", "cmd/awesome_blood"]
     toolchain: "0.0.22"
 }

@@ -1,0 +1,10 @@
+/// Rules that keep a repository's logic in Blood and its GitHub workflows safe.
+/// Works on file text it is given. Reads no files and starts no programs.
+Package {
+    name: "repo_rules"
+    version: "0.1.0"
+    src: "src"
+    deps: [
+        Dep { name: "yaml", source: .Blood }
+    ]
+}

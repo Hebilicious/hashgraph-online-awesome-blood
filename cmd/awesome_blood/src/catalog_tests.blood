@@ -160,3 +160,9 @@ test "scan targets are repositories only, once each" {
     let whole = contribution_report("main", "t", check_catalog(""), [])
     assert whole.contains("\"valid\": false") && whole.contains("\"scan_matrix\": []")
 }
+
+test "the scan matrix is one line of step output" {
+    let list = check_catalog(readme("Official", ["- [One](https://github.com/a/one) - first thing.", "- [Site](https://example.org/x) - second thing."], true)).entries
+    assert matrix_line(list).starts_with("matrix=[{\"owner\": \"a\",\"repo\": \"one\",") && matrix_line(list).lines().len() == 1
+    assert matrix_line([]) == "matrix=[]\n"
+}

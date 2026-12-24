@@ -1,2 +1,0 @@
-PyYAML==6.0.5
-jsonschema==4.26.0

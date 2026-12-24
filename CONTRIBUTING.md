@@ -78,7 +78,7 @@ Avoid:
 
 ## Optional resource manifests
 
-Authors can publish reusable machine-readable metadata in their own resource repository as `blood-resource.json`. The format is defined by the [Blood Resource Manifest Specification](docs/resource-manifest.md), validated by `scripts/validate-resource-manifest.py`, and demonstrated in `examples/blood-resource.example.json`.
+Authors can publish reusable machine-readable metadata in their own resource repository as `blood-resource.json`. The format is defined by the [Blood Resource Manifest Specification](docs/resource-manifest.md), validated by `awesome_blood manifest validate`, and demonstrated in `examples/blood-resource.example.json`.
 
 A manifest is optional supporting metadata. `README.md` remains the reviewed source catalog, and a manifest does not bypass the quality bar or maintainer review. When a resource has one, include its canonical manifest URL in the pull request body. Maintainers use manifests as descriptive author input only; they do not execute commands from them or treat author-declared maturity, compatibility, or safety fields as verification.
 
@@ -98,40 +98,49 @@ Trusted catalog automation also publishes a `Blood Contribution Gate` status and
 
 ## Offline validation
 
-Use Python 3.12.10 (`.python-version`) and install the pinned development dependency without running package scripts:
+The tools for this list are written in [Blood](https://github.com/anomalyco/blood). Install Blood 0.0.22, then build them once:
 
 ```bash
-python3 -m pip install --disable-pip-version-check --no-input --only-binary=:all: -r requirements-dev.txt
+blood pkg fetch
+blood build awesome_blood.main --release -o ./dist/awesome_blood
 ```
 
-Run the offline checks before opening a pull request:
+Run the checks before opening a pull request:
 
 ```bash
-python3 -m unittest discover -s tests -v
-python3 scripts/check-alphabetical.py README.md
-python3 scripts/validate-catalog.py README.md
-python3 scripts/validate-contribution.py --base-ref origin/main
-python3 scripts/generate_blood_json.py --check
-python3 scripts/validate-resource-manifest.py examples/blood-resource.example.json
+./dist/awesome_blood catalog check README.md
+./dist/awesome_blood contribution validate --base-ref origin/main
+./dist/awesome_blood catalog index --check
+./dist/awesome_blood manifest validate examples/blood-resource.example.json
 ```
 
-The checks are offline. `validate-contribution.py` reads the base README through local git objects and does not use the network. In a fresh clone, fetch the base branch first if your local clone does not already have it.
+These checks are offline. `contribution validate` reads the base README from your local Git history. In a fresh clone, fetch the base branch first.
 
-`README.md` is the source catalog. Regenerate the machine-readable index after changing it and include the `blood.json` diff in the same pull request:
+`README.md` is the source catalog. Write the machine-readable index again after changing it and include the `blood.json` diff in the same pull request:
 
 ```bash
-python3 scripts/generate_blood_json.py
+./dist/awesome_blood catalog index
 ```
+
+If you changed a tool, also run:
+
+```bash
+blood check --all-errors
+blood test --release
+```
+
+Without Blood on your machine you can still open a pull request that edits `README.md`. The same checks run there and say what to fix.
 
 ## Network-using audits
 
-`scripts/audit-links.py` is a scheduled maintainer audit and is not required for ordinary local validation. It probes catalog URLs and writes JSON and Markdown reports. Do not run installers or execute code from linked resources merely to validate a link.
+`awesome_blood links audit` is a scheduled maintainer audit and is not required for ordinary local validation. It asks every address in the list for an answer and writes JSON and Markdown reports. Do not run installers or execute code from linked resources merely to validate a link.
 
 ## Automation and security rules for maintainers
 
+- Write logic in Blood. Workflows and `action.yml` files only call programs, and one small action installs Blood. A test refuses scripts, inline code in other languages and long shell steps.
 - Keep GitHub Actions pinned to immutable full-length commit SHAs, with the reviewed version in a trailing comment.
 - Keep workflow permissions least-privilege. Start with `permissions: {}` when a workflow does not need repository content access.
-- Never check out fork code in a `pull_request_target` workflow.
+- Never check out fork code in a `pull_request_target` workflow. Build its tools from the default branch and without a cache.
 - Never pass contributor-controlled text to a shell, JavaScript evaluation, or HTML rendering path.
 - Treat report artifacts as untrusted input even when they were generated earlier in the same workflow.
 - Do not add secrets to validation workflows. The automation is designed to use only the ordinary `GITHUB_TOKEN`.

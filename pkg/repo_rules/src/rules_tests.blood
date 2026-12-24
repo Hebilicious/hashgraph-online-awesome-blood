@@ -1,0 +1,61 @@
+namespace repo_rules
+
+const PIN: str = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+
+fn faults(path: str, text: str) -> u64 { check([File { path: path.clone(), text: text.clone() }]).len() }
+
+fn step(run: str) -> str { "on: push\njobs:\n  a:\n    steps:\n      - run: |\n          ${std.text.replace(run, "\n", "\n          ")}\n" }
+
+fn uses(what: str) -> str { "on: push\njobs:\n  a:\n    steps:\n      - uses: $what\n" }
+
+fn gate(top: str, with_ref: str, keep: str) -> str {
+    "on:\n  pull_request_target:\n    types: [opened]\npermissions: $top\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@$PIN\n        with:\n          ref: $with_ref\n          persist-credentials: $keep\n"
+}
+
+test "a script in another language is refused, whatever it is called" {
+    for path in ["scripts/a.py", "a.SH", "x/y.mjs", "Makefile", "requirements-dev.txt"] { assert faults(path, "x") == 1 }
+    assert faults("tool", "#!/usr/bin/env python3\nprint(1)\n") == 1
+    for path in ["src/main.blood", "README.md", "schema/a.json", "docs/python.md"] { assert faults(path, "python3 a.py") == 0 }
+}
+
+test "inline code in a workflow is refused" {
+    let w = ".github/workflows/a.yml"
+    assert faults(w, step("blood test --release")) == 0
+    assert faults(w, step("python3 - <<'EOF'\nprint(1)\nEOF")) == 1
+    assert faults(w, step("/usr/bin/python3.12 -c 'print(1)'")) == 1
+    assert faults(w, step("echo x | node")) == 1
+    assert faults(w, "on: push\njobs: {a: {steps: [{run: \"pyth\\x6fn3 -c 1\"}]}}\n") == 1
+    assert faults(w, "on: push\njobs:\n  a:\n    steps:\n      - shell: python\n        run: print(1)\n") == 1
+    assert faults(w, "on: [push\n") == 1
+}
+
+test "shell longer than a call is refused outside the bootstrap" {
+    let long = "echo 0"
+    for i in 0..12 { long.push("\necho $i") }
+    assert faults(".github/workflows/a.yml", step(long)) == 1
+    let action = "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: |\n        ${std.text.replace(long, "\n", "\n        ")}\n"
+    assert faults(BOOTSTRAP, action) == 0
+    assert faults(".github/actions/other/action.yml", action) == 1
+}
+
+test "actions are pinned to a commit and add no other language" {
+    let w = ".github/workflows/a.yml"
+    assert faults(w, uses("actions/checkout@$PIN")) == 0
+    assert faults(w, uses("./.github/actions/setup-blood")) == 0
+    assert faults(w, uses("actions/checkout@v7")) == 1
+    assert faults(w, uses("actions/checkout")) == 1
+    assert faults(w, uses("actions/setup-python@$PIN")) == 1
+    assert faults(w, "a: $${{ secrets.TOKEN }}\n") == 1
+}
+
+test "a workflow with a writing token runs only the default branch" {
+    let w = ".github/workflows/a.yml"
+    let main = "$${{ github.event.repository.default_branch }}"
+    assert faults(w, gate("{}", main, "false")) == 0
+    assert faults(w, gate("{contents: read}", main, "false")) == 1
+    assert faults(w, gate("{}", "$${{ github.event.pull_request.head.sha }}", "false")) == 1
+    assert faults(w, gate("{}", main, "true")) == 1
+    assert faults(w, gate("{}", "refs/pull/1/merge", "false")) == 2
+    assert faults(w, "${gate("{}", main, "false")}      - uses: actions/cache@$PIN\n") == 1
+    assert faults(w, "on: pull_request_target\njobs: {}\n") == 1
+}

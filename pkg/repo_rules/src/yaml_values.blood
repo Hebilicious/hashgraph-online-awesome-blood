@@ -1,0 +1,77 @@
+/// A YAML file as a flat list of values, so a rule can ask for "every `run` value".
+namespace repo_rules
+
+pub struct Value {
+    /// The keys that lead to the value. List positions count from 0.
+    pub path: Vec<str>,
+    /// The text of the value. An empty map or list is `{}`.
+    pub value: str,
+}
+
+pub struct Refused {
+    pub why: str,
+}
+
+const MAX_VALUES: u64 = 20_000
+
+pub fn read_values(file: str) -> Vec<Value> fails { Refused } {
+    let options = yaml.Options { max_depth: 32, max_nodes: 50_000, max_alias_expansions: 100, max_decoded_bytes: 2_097_152, max_input_bytes: 1_048_576 }
+    let doc = try { yaml.Doc.parse_all_with(file, options)? } catch {
+        yaml.Error { line, msg, .. } => fail Refused { why: "line $line: $msg" },
+    }
+    let out: Vec<Value> = []
+    for i in 0..doc.doc_count() {
+        if doc.doc_root(i) is .Some(root) { visit(doc, root, [], mut out, 0)? }
+    }
+    out
+}
+
+priv fn visit(doc: yaml.Doc, id: yaml.NodeId, path: Vec<str>, mut out: Vec<Value>, depth: u64) fails { Refused } {
+    if depth > 40 || out.len() > MAX_VALUES { fail Refused { why: "the file expands to too many values" } }
+    match doc.kind(id) {
+        .Scalar => out.push(Value { path: path.clone(), value: std.text.from_utf8_lossy(doc.as_bytes(id)) }),
+        .Alias => {
+            if doc.resolve(id) is .Some(target) { visit(doc, target, path, mut out, depth + 1)? }
+        },
+        .Seq | .Doc => {
+            let n: u64 = 0
+            let next = doc.first_child(id)
+            while next is .Some(child) {
+                let inner = path.clone()
+                inner.push("$n")
+                visit(doc, child, inner, mut out, depth + 1)?
+                n += 1
+                next = doc.next_child(id, child)
+            }
+            if n == 0 { out.push(Value { path: path.clone(), value: "{}" }) }
+        },
+        .Map => {
+            let next = doc.first_child(id)
+            if next is .None { out.push(Value { path: path.clone(), value: "{}" }) }
+            while next is .Some(key_id) {
+                let key = std.text.from_utf8_lossy(doc.as_bytes(if doc.resolve(key_id) is .Some(t) { t } else { key_id }))
+                let .Some(value_id) = doc.next_child(id, key_id) else { break }
+                let inner = path.clone()
+                if key != "<<" { inner.push(key) }
+                visit(doc, value_id, inner, mut out, depth + 1)?
+                next = doc.next_child(id, value_id)
+            }
+        },
+    }
+}
+
+/// The last key of the path, or "".
+pub fn Value.key(v: Value) -> str {
+    if v.path.is_empty() { "" } else { v.path[v.path.len() - 1].clone() }
+}
+
+/// The path as one text, such as `jobs/build/steps/0/run`.
+pub fn Value.at(v: Value) -> str { std.text.join(v.path, "/") }
+
+/// The value at an exact path.
+pub fn value_at(values: Vec<Value>, at: str) -> Option<str> {
+    for v in values {
+        if v.at() == at { return .Some(v.value.clone()) }
+    }
+    .None
+}

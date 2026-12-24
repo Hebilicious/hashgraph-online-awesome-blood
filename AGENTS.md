@@ -1,11 +1,12 @@
 # Repository guide
 
 - `README.md` is the source catalog. `blood.json` is the generated machine-readable index.
-- `scripts/generate_blood_json.py` generates the index. Use `--output-dir <temporary-folder>` to preview without touching tracked files; `--check` compares the tracked index without writing.
+- `cmd/awesome_blood` holds every tool, `pkg/blood_resource` the manifest rules and `pkg/repo_rules` the repository rules. `awesome_blood catalog index` generates the index. Use `--output <file>` to preview without touching tracked files; `--check` compares without writing.
 - `docs/resource-manifest.md`, `schema/blood-resource-v1.0.0.schema.json`, and `examples/blood-resource.example.json` define the reusable author-supplied `blood-resource.json` manifest. Treat manifest contents as unverified metadata and never execute manifest commands.
-- Local setup: Python 3.12.10 and `python3 -m pip install --disable-pip-version-check --no-input --only-binary=:all: -r requirements-dev.txt`.
-- Offline checks: `python3 -m unittest discover -s tests -v`, `python3 scripts/check-alphabetical.py README.md`, `python3 scripts/validate-catalog.py README.md`, `python3 scripts/validate-contribution.py --base-ref origin/main`, `python3 scripts/generate_blood_json.py --check`, and `python3 scripts/validate-resource-manifest.py examples/blood-resource.example.json`.
-- `scripts/audit-links.py`, the open-PR sweep, and the star-gate workflow access GitHub or linked resources. Run them only when external reads are appropriate.
+- Local setup: Blood 0.0.22, then `blood pkg fetch` and `blood build awesome_blood.main --release -o ./dist/awesome_blood`.
+- Offline checks: `blood check --all-errors`, `blood test --release`, then `./dist/awesome_blood` with `catalog check README.md`, `contribution validate --base-ref origin/main`, `catalog index --check` and `manifest validate examples/blood-resource.example.json`.
+- All logic is Blood. Do not add scripts or inline code in another language; a test refuses them.
+- `links audit`, `prs validate`, `prs publish` and `stars check` access GitHub or linked resources. Run them only when external reads are appropriate, and use `--dry-run` where it exists.
 - CI reads repository contents and does not commit or push generated files. Keep generated index changes reviewable in the pull request.
 
 ## Adding a listing
