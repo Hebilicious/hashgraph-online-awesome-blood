@@ -82,6 +82,10 @@ Authors can publish reusable machine-readable metadata in their own resource rep
 
 A manifest is optional supporting metadata. `README.md` remains the reviewed source catalog, and a manifest does not bypass the quality bar or maintainer review. When a resource has one, include its canonical manifest URL in the pull request body. Maintainers use manifests as descriptive author input only; they do not execute commands from them or treat author-declared maturity, compatibility, or safety fields as verification.
 
+## Claiming a listing
+
+Claims happen on HOL after the entry is merged and imported, not in this repository. See [Claim your listing](README.md#claim-your-listing). Do not put owners, claims or scores in an entry or a manifest.
+
 ## Pull request requirements
 
 Include in the pull request body:

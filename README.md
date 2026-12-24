@@ -156,6 +156,16 @@ Independent articles are context, not canonical documentation. Prefer the offici
 
 HOL reviews what it imports, so a new entry in this list does not appear in the registry automatically. A listing in either place is not a security audit or an endorsement of production readiness.
 
+### Claim your listing
+
+If you maintain a listed project, you can claim its page on HOL:
+
+1. Open your project in the [HOL Blood registry](https://hol.org/blood-lang) and choose to claim it.
+2. Connect GitHub so HOL can check your access to the repository. Admins and maintainers are verified at once. People with write access or merged pull requests go to a manual review.
+3. Manage it from [your Blood projects](https://hol.org/guard/blood): add images and editors, launch it, write a post and see visitor numbers.
+
+A claim shows who maintains the project. It is not a review of the code, and an unclaimed listing is never marked down. Do not add claims to `blood-resource.json` or `blood.json`.
+
 ## Contributing
 
 Contributions are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request. In short:
