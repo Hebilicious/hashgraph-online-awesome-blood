@@ -111,7 +111,18 @@ test "the comment shows the result and nothing else" {
     assert said.contains("| [`example/one`](https://github.com/example/one/tree/$COMMIT) | `ccccccc` | 85/100 (B) | clear | All 100 files |")
     assert said.contains("The repository could not be read.") && said.contains("`README_MISSING`") && said.contains("2 more project(s) were not scanned")
     assert !said.contains("@everyone") && !said.contains("evil.test")
-    assert scan_words(PullScan { number: 7, head_sha: HEAD, projects: [scanned()?, missing], left_out: 2 }) == "Advisory: 1 of 4 project(s) scanned completely"
+}
+
+fn state(projects: Vec<ProjectScan>, left_out: u64) -> str {
+    scan_status(PullScan { number: 7, head_sha: HEAD, projects: projects.clone(), left_out }).0
+}
+
+test "the status passes only when every project was scanned completely" {
+    let missing = ProjectScan { target: Target { owner: "a", repo: "gone" }, state: .NotCloned, record: .None }
+    assert state([scanned()?], 0) == "success" && state([], 0) == "success"
+    assert state([scanned()?], 1) == "failure" && state([scanned()?, missing.clone()], 0) == "failure"
+    let (_, words) = scan_status(PullScan { number: 7, head_sha: HEAD, projects: [scanned()?, missing], left_out: 2 })
+    assert words == "1 of 4 project(s) scanned completely. The score is advice."
 }
 
 test "a scan report with a wrong name or state is refused" {
@@ -140,7 +151,7 @@ test "scan results are published once and never over a newer commit" {
     assert !moved.contains("Published") && !moved.contains("Created")
     // A refused report replaces what was there, and the job fails.
     let (bad, told_so) = told("event", std.text.replace(body, "85", "99"), words[..])
-    assert bad == 1 && told_so.contains("Published $SCAN_CONTEXT") && told_so.contains("Created scan comment")
+    assert bad == 1 && told_so.contains("Published $SCAN_CONTEXT for PR #7: failure") && told_so.contains("Created scan comment")
     let (none, other) = told("", "", words[..])
     assert none == 1 && !other.contains("Published")
 }

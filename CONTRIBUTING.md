@@ -96,6 +96,8 @@ Every pull request author must star this repository before merge. The `Repositor
 
 Trusted catalog automation also publishes a `Blood Contribution Gate` status and an idempotent pull-request comment. That workflow uses `pull_request_target` for write access, checks out only the default branch, and treats fork README content as inert data. It never executes contributor code.
 
+A third status, `Blood Contribution Scan`, reports a [scan](https://github.com/hashgraph-online/blood-scanner) of each GitHub project the pull request adds or changes. It passes when every project was scanned completely. The score is advice for reviewers; a low one does not fail the status.
+
 ## Offline validation
 
 The tools for this list are written in [Blood](https://github.com/anomalyco/blood). Install Blood 0.0.22, then build them once:
