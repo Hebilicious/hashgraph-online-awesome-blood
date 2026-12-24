@@ -164,6 +164,8 @@ If you maintain a listed project, you can claim its page on HOL:
 2. Connect GitHub so HOL can check your access to the repository. Admins and maintainers are verified at once. People with write access or merged pull requests go to a manual review.
 3. Manage it from [your Blood projects](https://hol.org/guard/blood): add images and editors, launch it, write a post and see visitor numbers.
 
+When a pull request that adds a project is merged, a comment on it links straight to the claim page, so you do not have to wait for the next registry import.
+
 A claim shows who maintains the project. It is not a review of the code, and an unclaimed listing is never marked down. Do not add claims to `blood-resource.json` or `blood.json`.
 
 ## Contributing

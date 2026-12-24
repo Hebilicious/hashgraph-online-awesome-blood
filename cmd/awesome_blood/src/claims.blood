@@ -1,0 +1,195 @@
+/// The comment that tells the people behind a merged pull request how to claim their project on
+/// HOL. Pull request text is only ever read as data: the comment is built from checked names.
+namespace awesome_blood
+
+pub const CLAIM_MARKER: str = "<!-- hol-claim-notice -->"
+const CLAIM_PAGE: str = "https://hol.org/blood-lang/claim"
+const CAMPAIGN: str = "utm_source=github&utm_medium=pr_comment&utm_campaign=blood_claim&utm_content=merge_notice"
+const REGISTRY_PAGE: str = "https://hol.org/registry/blood-lang"
+/// People who look after this list. They add entries for others and need no invitation.
+const MAINTAINERS: [str; 2] = ["internet-dot", "kantorcodes"]
+const OWN_ORGANIZATION: str = "hashgraph-online"
+const SWEEP_DAYS: i64 = 7
+const DAY_NS: i64 = 86_400_000_000_000
+
+pub struct MergedPull {
+    pub number: u64,
+    pub author: str,
+    pub by_bot: bool,
+    pub merged_at: str,
+}
+
+/// Reads one closed pull request. `None` when it was closed without a merge.
+pub fn parse_merged(v: std.json.Value) -> Option<MergedPull> fails { NoAnswer } {
+    let .Some(merged_at) = text_at(v, "merged_at") else { return .None }
+    let number = number_at(v, "number") ?? 0
+    if number == 0 { fail NoAnswer { why: "pull request payload has an invalid number" } }
+    let user = value_at(v, "user")
+    let author = text_at(user, "login") ?? ""
+    if !is_login(author) { fail NoAnswer { why: "pull request #$number has an invalid author login" } }
+    .Some(MergedPull { number, author, by_bot: text_at(user, "type") == Option.Some("Bot") || author.ends_with("[bot]"), merged_at })
+}
+
+priv fn is_maintainer(login: str) -> bool {
+    let low = std.text.lower(login)
+    for m in MAINTAINERS { if m == low { return true } }
+    false
+}
+
+/// The first address of a list row: `- [Name](address) - Description.`
+priv fn row_address(line: str) -> Option<str> {
+    if !line.starts_with("- [") { return .None }
+    let from = try { line.find("](")? } catch { _ => return .None }
+    let tail = line[from + 2..].clone()
+    let to = try { tail.find(")")? } catch { _ => return .None }
+    .Some(tail[..to].clone())
+}
+
+/// The GitHub repositories a README change adds. A row that only moved, or whose words changed,
+/// is both removed and added, so it does not count.
+pub fn added_targets(patch: str) -> Vec<Target> {
+    let added: Vec<str> = []
+    let removed: Vec<str> = []
+    for line in patch.split("\n") {
+        if line.is_empty() { continue }
+        let row = line[1..].clone()
+        let .Some(url) = row_address(row) else { continue }
+        if line.starts_with("+") { added.push(url) } else if line.starts_with("-") { removed.push(url) }
+    }
+    without(scan_targets(added), scan_targets(removed))
+}
+
+priv fn holds(list: Vec<Target>, t: Target) -> bool {
+    let key = std.text.lower("${t.owner}/${t.repo}")
+    for other in list { if std.text.lower("${other.owner}/${other.repo}") == key { return true } }
+    false
+}
+
+priv fn without(list: Vec<Target>, gone: Vec<Target>) -> Vec<Target> {
+    let out: Vec<Target> = []
+    for t in list { if !holds(gone, t) { out.push(t.clone()) } }
+    out
+}
+
+/// The projects of a merged pull request that people outside this organization can claim, and
+/// that are still on the list.
+pub fn claimable_targets(patch: str, listed: Vec<Target>) -> Vec<Target> {
+    let out: Vec<Target> = []
+    for t in added_targets(patch) {
+        if holds(listed, t) && std.text.lower(t.owner) != OWN_ORGANIZATION { out.push(t.clone()) }
+    }
+    out
+}
+
+pub fn claim_link(t: Target) -> str { "$CLAIM_PAGE?repository=${t.owner}/${t.repo}&$CAMPAIGN" }
+
+/// The words of the comment.
+pub fn claim_body(author: str, targets: Vec<Target>) -> str {
+    let out = "$CLAIM_MARKER\n"
+    let what = if targets.len() == 1 { "your Blood project has been merged and is now on awesome-blood" } else { "your Blood projects have been merged and are now on awesome-blood" }
+    out.push("🎉 Congrats @$author, $what! It joins the [HOL Blood registry]($REGISTRY_PAGE) with the next catalog update.\n\n")
+    let named: Vec<str> = [std.text.lower(author)]
+    for t in targets {
+        let owner = std.text.lower(t.owner)
+        if named.contains(owner) || !is_login(t.owner) { continue }
+        named.push(owner)
+        out.push("@${t.owner}: this pull request listed your repository. If you maintain it, you can claim it with the link below.\n\n")
+    }
+    out.push("## Claim your project\n\n")
+    out.push("As the maintainer, you can verify ownership to unlock:\n\n")
+    out.push("- **Owner-verified badge** on the HOL listing and for your README\n")
+    out.push("- **Your own listing page**: add images and editors, and see visitor numbers\n")
+    out.push("- **Launches and posts**: launch the project on HOL and write about it in the blog studio\n\n")
+    out.push("### How to claim\n\n")
+    for t in targets { out.push("- [Verify ownership of `${t.owner}/${t.repo}`](${claim_link(t)})\n") }
+    out.push("\nOpen your link and choose **\"Sign in with GitHub\"**, using the GitHub account that maintains the repository. HOL requests only `read:user` and `user:email`. It does not request write access to your repositories.\n\n")
+    out.push("A claim is free. It says who maintains the project and does not change its scan result.\n\n")
+    out.push("If you have any questions, feel free to ask here or reach out at support@hol.org.\n")
+    out
+}
+
+/// What this pull request changed in the list. Empty when it left the list alone.
+priv fn readme_patch(repository: str, number: u64) -> str needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    for file in github_list("/repos/$repository/pulls/$number/files", 30)? {
+        if text_at(file, "filename") != Option.Some("README.md") { continue }
+        let .Some(patch) = text_at(file, "patch") else { fail NoAnswer { why: "GitHub gave no README change for PR #$number" } }
+        return patch
+    }
+    ""
+}
+
+priv fn notify_one(repository: str, p: MergedPull, listed: Vec<Target>, dry_run: bool) needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { NoAnswer } {
+    if p.by_bot || is_maintainer(p.author) {
+        say("Skipped PR #${p.number}: opened by a maintainer or an app")
+        return
+    }
+    if our_comment(repository, p.number, CLAIM_MARKER)? is .Some(_) {
+        say("Skipped PR #${p.number}: it already has a claim notice")
+        return
+    }
+    let targets = claimable_targets(readme_patch(repository, p.number)?, listed)
+    if targets.is_empty() {
+        say("Skipped PR #${p.number}: it added no GitHub project that is on the list")
+        return
+    }
+    put_comment(repository, p.number, CLAIM_MARKER, "claim", claim_body(p.author, targets), false, dry_run)?
+}
+
+/// `YYYY-MM-DD`.
+pub fn is_date(s: str) -> bool {
+    if s.len() != 10 { return false }
+    for i in 0..10u64 {
+        let b = s.byte(i)
+        if i == 4 || i == 7 { if b != '-' { return false } }
+        else if !std.text.is_ascii_digit(b) { return false }
+    }
+    true
+}
+
+priv fn sweep_start() -> str needs { std.sys.Clock } {
+    let at = std.sys.Clock.wall()
+    at.ns = at.ns - SWEEP_DAYS * DAY_NS
+    std.time.format_rfc3339(at)[..10].clone()
+}
+
+/// The merged pull requests to look at: the one asked for, or all since a day.
+priv fn merged_pulls(repository: str, only: Option<u64>, since: str) -> Vec<MergedPull> needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    let out: Vec<MergedPull> = []
+    if only is .Some(number) {
+        if parse_merged(github_get("/repos/$repository/pulls/$number")?)? is .Some(p) { out.push(p) }
+        return out
+    }
+    for item in github_list("/repos/$repository/pulls?state=closed", 50)? {
+        if parse_merged(item)? is .Some(p) { if p.merged_at >= since { out.push(p) } }
+    }
+    out
+}
+
+pub fn claims_notify(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Usage, Unread } {
+    let options = Options.parse(words, ["--repository", "--pr-number", "--since", "--readme"], ["--dry-run"])?
+    if !options.operands.is_empty() { fail Usage { why: "claims notify takes no plain arguments" } }
+    let repository = repository_option(options)?
+    let only = number_option(options)?
+    let given = options.value("--since") ?? ""
+    if !given.is_empty() && !is_date(given) { fail Usage { why: "--since must be a day such as 2026-12-24" } }
+    let since = if given.is_empty() { sweep_start() } else { given }
+    let dry_run = options.has("--dry-run")
+    if github_token().is_empty() { fail Unread { why: "GITHUB_TOKEN is required" } }
+    if !may_write(dry_run) { fail Unread { why: "use --dry-run locally; publication is limited to GitHub Actions" } }
+    let urls: Vec<str> = []
+    for e in parse_catalog(read_file(options.value("--readme") ?? "README.md")?).entries { urls.push(e.url.clone()) }
+    let listed = scan_targets(urls)
+    let pulls = try { merged_pulls(repository, only, since)? } catch { NoAnswer { why } => fail Unread { why } }
+    let failed: Vec<str> = []
+    for p in pulls {
+        try { notify_one(repository, p, listed, dry_run)? } catch {
+            NoAnswer { why } => {
+                failed.push("#${p.number}")
+                say_error("ERROR: no claim notice for PR #${p.number}: $why")
+            },
+        }
+    }
+    if !failed.is_empty() { fail Unread { why: "claim notices failed for ${std.text.join(failed, ", ")}" } }
+    say("Looked at ${pulls.len()} merged pull request(s).")
+    0
+}

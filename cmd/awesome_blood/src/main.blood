@@ -23,6 +23,8 @@ const USAGE: str = "usage: awesome_blood <command> [options]
                                               show the scan results on each pull request
   stars check [--repository OWNER/NAME] [--pr-number N] [--author LOGIN] [--run-url URL] [--dry-run]
                                               set the star status of each pull request
+  claims notify [--repository OWNER/NAME] [--pr-number N] [--since DAY] [--readme FILE] [--dry-run]
+                                              tell people how to claim their merged project
   links audit [--output-json FILE] [--output-markdown FILE] [--workers N] [README]
                                               ask every address in the list for an answer
   manifest validate [--schema FILE] FILE...   check blood-resource.json files"
@@ -46,6 +48,7 @@ priv fn run(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Pr
         "projects scan" => projects_scan(rest)?,
         "projects publish" => projects_publish(rest)?,
         "stars check" => stars_check(rest)?,
+        "claims notify" => claims_notify(rest)?,
         "links audit" => links_audit(rest)?,
         _ => fail Usage { why: "unknown command ${words[0]} ${words[1]}" },
     }

@@ -84,7 +84,7 @@ A manifest is optional supporting metadata. `README.md` remains the reviewed sou
 
 ## Claiming a listing
 
-Claims happen on HOL after the entry is merged and imported, not in this repository. See [Claim your listing](README.md#claim-your-listing). Do not put owners, claims or scores in an entry or a manifest.
+Claims happen on HOL after the entry is merged, not in this repository. A comment on the merged pull request links to the claim page. See [Claim your listing](README.md#claim-your-listing). Do not put owners, claims or scores in an entry or a manifest.
 
 ## Pull request requirements
 
@@ -98,7 +98,7 @@ Include in the pull request body:
 
 Every pull request author must star this repository before merge. The `Repository Star Requirement` status is automated; star the repository and wait for the next refresh if it is failing. GitHub automation accounts are exempt because they cannot star repositories.
 
-Trusted catalog automation also publishes a `Blood Contribution Gate` status and an idempotent pull-request comment. That workflow uses `pull_request_target` for write access, checks out only the default branch, and treats fork README content as inert data. It never executes contributor code.
+Trusted catalog automation also publishes a `Blood Contribution Gate` status and an idempotent pull-request comment. That workflow uses `pull_request_target` for write access, checks out only the default branch, and treats fork README content as inert data. It never executes contributor code. The `Blood Claim Notice` workflow follows the same rule and posts one claim link after a merge.
 
 A third status, `Blood Contribution Scan`, reports a [scan](https://github.com/hashgraph-online/blood-scanner) of each GitHub project the pull request adds or changes. It passes when every project was scanned completely. The score is advice for reviewers; a low one does not fail the status.
 

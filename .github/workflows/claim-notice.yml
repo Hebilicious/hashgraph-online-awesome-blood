@@ -1,0 +1,68 @@
+name: Blood Claim Notice
+
+# SECURITY BOUNDARY: this workflow uses pull_request_target so it can comment on
+# merged pull requests that came from forks. It checks out and builds only the
+# default branch, and reads the pull request through the GitHub API as inert data.
+
+on:
+  pull_request_target:
+    types:
+      - closed
+    paths:
+      - README.md
+  schedule:
+    # Catches a merge whose event was missed. A pull request gets one notice only.
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Merged PR number; leave empty to look at every recent merge"
+        required: false
+        type: string
+      since:
+        description: "Earliest merge day to look at (YYYY-MM-DD); seven days ago when empty"
+        required: false
+        type: string
+      dry_run:
+        description: "Only say what would be posted"
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  # Separate pull requests must not replace each other's waiting notice.
+  group: blood-claim-notice-${{ github.event.pull_request.number || inputs.pr_number || 'sweep' }}
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    name: Post claim instructions
+    if: github.event_name != 'pull_request_target' || github.event.pull_request.merged == true
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Pull request comments need this scope; issues: write returns HTTP 403.
+      pull-requests: write
+    steps:
+      - name: Check out the merged list
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit of the event can be older than the entry it merged.
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Build the list's tools
+        id: tools
+        uses: ./.github/actions/blood-tools
+
+      - name: Post claim notices
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          SINCE: ${{ inputs.since }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+          PROGRAM: ${{ steps.tools.outputs.program }}
+        run: '"$PROGRAM" claims notify --pr-number "$PR_NUMBER" --since "$SINCE" ${DRY_RUN:+"$DRY_RUN"}'

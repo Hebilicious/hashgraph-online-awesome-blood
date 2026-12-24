@@ -109,6 +109,7 @@ test "each job that can write has only the rights it needs" {
         assert rights("scan-catalog.yml", "report")? == "contents=read id-token=write"
         let nightly = std.sys.Fs.read_text(".github/workflows/scan-catalog.yml")?
         assert !nightly.contains("github.token") && !nightly.contains("secrets.")
+        assert rights("claim-notice.yml", "notify")? == "contents=read pull-requests=write"
         assert rights("require-repo-star.yml", "publish")? == "contents=write pull-requests=read statuses=write"
     }
     let names: Vec<str> = []
@@ -122,7 +123,7 @@ test "each job that can write has only the rights it needs" {
             }
         }
     }
-    assert std.text.join(names, " ") == "audit-links.yml catalog-quality.yml contribution-gate.yml require-repo-star.yml scan-catalog.yml scan-contributions.yml"
+    assert std.text.join(names, " ") == "audit-links.yml catalog-quality.yml claim-notice.yml contribution-gate.yml require-repo-star.yml scan-catalog.yml scan-contributions.yml"
 }
 
 test "GitHub settings files are read" {

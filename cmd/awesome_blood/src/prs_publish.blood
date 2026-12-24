@@ -107,7 +107,7 @@ pub fn comment_body(v: Verdict, repository: str, run_url: str) -> str {
 
 /// Our earlier comment. Only one written by the workflow account counts, so a person cannot
 /// plant the marker and have their comment edited.
-priv fn our_comment(repository: str, number: u64, marker: str) -> Option<(u64, str)> needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+pub fn our_comment(repository: str, number: u64, marker: str) -> Option<(u64, str)> needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
     for item in github_list("/repos/$repository/issues/$number/comments", 10)? {
         if text_at(value_at(item, "user"), "login") != Option.Some(COMMENT_AUTHOR) { continue }
         let body = text_at(item, "body") ?? ""
