@@ -1,0 +1,73 @@
+/// Reads command-line words into named options and plain operands.
+namespace awesome_blood
+
+pub struct Options {
+    values: Vec<(str, str)> = [],
+    flags: Vec<str> = [],
+    operands: Vec<str> = [],
+}
+
+priv fn one_of(names: [str], name: str) -> bool {
+    for n in names {
+        if n == name { return true }
+    }
+    false
+}
+
+/// The command was called wrongly.
+pub struct Usage { pub why: str }
+
+/// `valued` options take the next word or `--name=value`; `flags` take nothing. Any other
+/// word that starts with a hyphen is refused, so a typing slip is never ignored.
+pub fn Options.parse(words: [str], valued: [str], flags: [str]) -> Options fails { Usage } {
+    let out = Options {}
+    let i = 0u64
+    while i < words.len {
+        let word = words[i].clone()
+        i = i + 1
+        if word == "--" {
+            while i < words.len {
+                out.operands.push(words[i].clone())
+                i = i + 1
+            }
+            break
+        }
+        if !word.starts_with("-") || word == "-" {
+            out.operands.push(word)
+            continue
+        }
+        let name = word.clone()
+        let inline_value: Option<str> = .None
+        if (try word.find("=")) is .Ok(at) {
+            name = word[..at].clone()
+            inline_value = .Some(word[at + 1..].clone())
+        }
+        if one_of(valued, name) {
+            let value = match inline_value {
+                .Some(v) => v,
+                .None => {
+                    if i >= words.len { fail Usage { why: "option $name needs a value" } }
+                    i = i + 1
+                    words[i - 1].clone()
+                },
+            }
+            out.values.push((name, value))
+        } else if one_of(flags, name) && inline_value.is_none() {
+            out.flags.push(name)
+        } else {
+            fail Usage { why: "unknown option $word" }
+        }
+    }
+    out
+}
+
+/// The last value given for `name`.
+pub fn Options.value(o: Options, name: str) -> Option<str> {
+    let found: Option<str> = .None
+    for pair in o.values {
+        if pair.0 == name { found = .Some(pair.1.clone()) }
+    }
+    found
+}
+
+pub fn Options.has(o: Options, name: str) -> bool { o.flags.contains(name) }

@@ -1,0 +1,609 @@
+/// The published manifest schemas, byte for byte. The files under `schema/` are the source
+/// of truth and a test fails when these copies differ from them.
+namespace blood_resource
+
+pub const SCHEMA_URL_V1_0: str =
+    "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.0.0.schema.json"
+
+pub const SCHEMA_V1_0: str = r#"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.0.0.schema.json",
+  "title": "Blood resource manifest",
+  "description": "Author-supplied metadata for a publicly available Blood language resource. This is descriptive metadata, not a trust score, scan result, package-manager manifest, or endorsement.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["specVersion", "name", "kind", "summary", "url"],
+  "properties": {
+    "$schema": {
+      "const": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.0.0.schema.json",
+      "description": "Optional canonical JSON Schema reference for this manifest version."
+    },
+    "specVersion": {
+      "const": "1.0.0",
+      "description": "Blood resource manifest specification version."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 100,
+      "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+$",
+      "description": "Human-readable resource name."
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+      "description": "Optional semantic version of the resource itself."
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["documentation", "toolchain", "package", "editor", "cli-tool", "example", "benchmark", "community", "media", "other"],
+      "description": "Primary resource kind used by catalogs to choose a section."
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 280,
+      "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+\\.$",
+      "description": "One concise factual sentence ending in a period."
+    },
+    "url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 2048,
+      "pattern": "^https://",
+      "description": "Canonical public HTTPS URL for the resource."
+    },
+    "repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "url"],
+      "properties": {
+        "type": { "const": "git" },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 2048,
+          "pattern": "^https://"
+        }
+      }
+    },
+    "homepage": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 2048,
+      "pattern": "^https://"
+    },
+    "documentation": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 2048,
+      "pattern": "^https://"
+    },
+    "license": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 100,
+      "pattern": "^[-+A-Za-z0-9.() ]+$",
+      "description": "SPDX license expression when the resource has one."
+    },
+    "blood": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "minVersion": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+        },
+        "maxVersion": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+        },
+        "testedVersions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+          }
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 500,
+          "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+$"
+        }
+      }
+    },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 7,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["linux", "macos", "windows", "wasm", "web", "ios", "android"]
+      }
+    },
+    "maturity": {
+      "type": "string",
+      "enum": ["experimental", "alpha", "beta", "stable", "archived"],
+      "description": "Author-declared maturity. Consumers must present this as a claim, not an audit result."
+    },
+    "topics": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+      }
+    },
+    "maintainers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["github"],
+        "properties": {
+          "github": {
+            "type": "string",
+            "maxLength": 44,
+            "pattern": "^[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:\\[bot\\])?$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+$"
+          }
+        }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "summary": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 500,
+          "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+$"
+        },
+        "commands": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "command"],
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 60,
+                "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+$"
+              },
+              "command": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\u009f]+$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "safety": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["notes"],
+      "properties": {
+        "notes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 500,
+            "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+$"
+          }
+        }
+      }
+    },
+    "links": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "url", "kind"],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80,
+            "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+$"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https://"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["documentation", "download", "source", "release", "demo", "article", "video", "discussion", "other"]
+          }
+        }
+      }
+    }
+  }
+}
+"#
+
+pub const SCHEMA_URL_V1_1: str =
+    "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.1.0.schema.json"
+
+pub const SCHEMA_V1_1: str = r#"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.1.0.schema.json",
+  "title": "Blood resource manifest v1.1.0",
+  "description": "Author-supplied metadata for a publicly available Blood language resource. This is descriptive metadata, not a trust score, scan result, package-manager manifest, or endorsement.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "specVersion",
+    "name",
+    "kind",
+    "summary",
+    "url"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.1.0.schema.json",
+      "description": "Optional canonical JSON Schema reference for this manifest version."
+    },
+    "specVersion": {
+      "const": "1.1.0",
+      "description": "Blood resource manifest specification version."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 100,
+      "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+$",
+      "description": "Human-readable resource name."
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+      "description": "Optional semantic version of the resource itself."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "documentation",
+        "toolchain",
+        "package",
+        "editor",
+        "cli-tool",
+        "example",
+        "benchmark",
+        "community",
+        "media",
+        "other"
+      ],
+      "description": "Primary resource kind used by catalogs to choose a section."
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 280,
+      "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+\\.$",
+      "description": "One concise factual sentence ending in a period."
+    },
+    "url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 2048,
+      "pattern": "^https://",
+      "description": "Canonical public HTTPS URL for the resource."
+    },
+    "repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "url"
+      ],
+      "properties": {
+        "type": {
+          "const": "git"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 2048,
+          "pattern": "^https://"
+        }
+      }
+    },
+    "homepage": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 2048,
+      "pattern": "^https://"
+    },
+    "documentation": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 2048,
+      "pattern": "^https://"
+    },
+    "license": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 100,
+      "pattern": "^[-+A-Za-z0-9.() ]+$",
+      "description": "SPDX license expression when the resource has one."
+    },
+    "icon": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 2048,
+      "pattern": "^https://",
+      "description": "HTTPS URL of the square resource logo (SVG, PNG or WebP, at least 128x128 pixels recommended). Shown on catalog cards and the resource detail page. Host it on a stable URL such as a raw.githubusercontent.com path in the resource repository."
+    },
+    "screenshots": {
+      "type": "array",
+      "maxItems": 6,
+      "description": "Optional screenshots or rendered output previews shown on the resource detail page, in display order.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url",
+          "alt"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https://"
+          },
+          "alt": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 240,
+            "pattern": "^[^<>\\u0000-\\u001f\\u007f-\\u009f]+$",
+            "description": "Plain-text description of what the screenshot shows, used as the image alt text."
+          },
+          "caption": {
+            "type": "string",
+            "maxLength": 240,
+            "pattern": "^[^<>\\u0000-\\u001f\\u007f-\\u009f]+$",
+            "description": "Optional short caption displayed below the screenshot."
+          }
+        }
+      }
+    },
+    "blood": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "minVersion": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+        },
+        "maxVersion": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+        },
+        "testedVersions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+          }
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 500,
+          "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+$"
+        }
+      }
+    },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 7,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "linux",
+          "macos",
+          "windows",
+          "wasm",
+          "web",
+          "ios",
+          "android"
+        ]
+      }
+    },
+    "maturity": {
+      "type": "string",
+      "enum": [
+        "experimental",
+        "alpha",
+        "beta",
+        "stable",
+        "archived"
+      ],
+      "description": "Author-declared maturity. Consumers must present this as a claim, not an audit result."
+    },
+    "topics": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+      }
+    },
+    "maintainers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "github"
+        ],
+        "properties": {
+          "github": {
+            "type": "string",
+            "maxLength": 44,
+            "pattern": "^[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:\\[bot\\])?$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+$"
+          }
+        }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "summary": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 500,
+          "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+$"
+        },
+        "commands": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "label",
+              "command"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 60,
+                "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+$"
+              },
+              "command": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\u009f]+$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "safety": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "notes"
+      ],
+      "properties": {
+        "notes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 500,
+            "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+$"
+          }
+        }
+      }
+    },
+    "links": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "url",
+          "kind"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80,
+            "pattern": "^[^<>\\u0000-\\u001f\\u007f-\u009f]+$"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https://"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "documentation",
+              "download",
+              "source",
+              "release",
+              "demo",
+              "article",
+              "video",
+              "discussion",
+              "other"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
+"#

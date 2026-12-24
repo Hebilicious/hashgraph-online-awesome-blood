@@ -1,0 +1,111 @@
+/// Text helpers shared by the catalog and manifest rules. Lengths count Unicode
+/// scalars, not bytes, because the published schemas count characters.
+namespace blood_resource
+
+/// Unicode white space, plus the C0 separators that the original tools trimmed.
+pub fn is_space(c: u32) -> bool {
+    (c >= 9 && c <= 13) || (c >= 28 && c <= 32) || c == 0x85 || c == 0xA0 || c == 0x1680
+        || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F
+        || c == 0x205F || c == 0x3000
+}
+
+/// Control characters that must never appear in published text. Tab, line feed and
+/// carriage return are left to the callers that care about single-line values.
+pub fn is_control(c: u32) -> bool {
+    c < 9 || c == 11 || c == 12 || (c >= 14 && c < 32) || (c >= 0x7F && c <= 0x9F)
+}
+
+pub fn has_control(s: str) -> bool {
+    for c in s.chars() {
+        if is_control(c) { return true }
+    }
+    false
+}
+
+/// Number of Unicode scalars in `s`.
+pub fn char_count(s: str) -> u64 {
+    let n = 0u64
+    for _c in s.chars() { n = n + 1 }
+    n
+}
+
+/// `s` without leading and trailing Unicode white space.
+pub fn strip(s: str) -> str {
+    let first: Option<u64> = .None
+    let end = 0u64
+    let at = 0u64
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if !is_space(d.c) {
+            if first.is_none() { first = .Some(at) }
+            end = at + d.len
+        }
+        at = at + d.len
+    }
+    match first {
+        .Some(from) => s[from..end].clone(),
+        .None => "",
+    }
+}
+
+/// True when a sentence mark is followed by white space, so the text holds more than
+/// one sentence.
+pub fn has_sentence_break(s: str) -> bool {
+    let after_mark = false
+    for c in s.chars() {
+        if after_mark && is_space(c) { return true }
+        after_mark = c == 46 || c == 33 || c == 63
+    }
+    false
+}
+
+priv fn needs_escape(c: u32) -> bool {
+    c < 32 || (c >= 0x7F && c <= 0xA0) || c == 0xAD || (c >= 0x200B && c <= 0x200F)
+        || (c >= 0x2028 && c <= 0x202F) || (c >= 0x2060 && c <= 0x206F) || c == 0xFEFF
+        || (c >= 0xE000 && c <= 0xF8FF) || (c >= 0xE0000 && c <= 0xE0FFF)
+}
+
+priv fn push_hex(mut out: str, value: u32, width: u64) {
+    let digits = "0123456789abcdef"
+    let shift = width
+    while shift > 0 {
+        shift = shift - 1
+        let nibble = (value.to_u64() >> (shift * 4)) & 15
+        out.push(digits[nibble..nibble + 1])
+    }
+}
+
+/// `s` in quotes with invisible and control characters written as escapes, so a
+/// hostile value cannot disguise itself in a log or a comment.
+pub fn quoted(s: str) -> str {
+    let quote = if s.contains("'") && !s.contains("\"") { "\"" } else { "'" }
+    let out = quote.clone()
+    for c in s.chars() {
+        if c == 92 {
+            out.push("\\\\")
+        } else if c == 39 && quote == "'" {
+            out.push("\\'")
+        } else if c == 10 {
+            out.push("\\n")
+        } else if c == 13 {
+            out.push("\\r")
+        } else if c == 9 {
+            out.push("\\t")
+        } else if needs_escape(c) {
+            if c < 256 {
+                out.push("\\x")
+                push_hex(mut out, c, 2)
+            } else if c < 65536 {
+                out.push("\\u")
+                push_hex(mut out, c, 4)
+            } else {
+                out.push("\\U")
+                push_hex(mut out, c, 8)
+            }
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out.push(quote)
+    out
+}

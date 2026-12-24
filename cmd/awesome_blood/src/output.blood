@@ -1,0 +1,11 @@
+/// Printing. A closed output pipe is not worth failing a check over, so write errors end
+/// here; the exit code still carries the verdict.
+namespace awesome_blood
+
+pub fn say(line: str) needs { std.sys.Stdio } {
+    let _done = try std.sys.Stdio.write_out("$line\n")
+}
+
+pub fn say_error(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(line)
+}

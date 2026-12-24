@@ -50,7 +50,7 @@ A minimal manifest is:
 
 | Field | Type | Requirement |
 | --- | --- | --- |
-| `specVersion` | string | Must be exactly `1.0.0` for this specification. Consumers that do not support the value must reject the manifest rather than partially interpret it. |
+| `specVersion` | string | `1.0.0` or `1.1.0`. New manifests should use `1.1.0`. Consumers that do not support the value must reject the manifest rather than partially interpret it. |
 | `name` | string | Human-readable resource name, 2-100 characters, plain text with no HTML or control characters. |
 | `kind` | string | One of the resource kinds defined below. Choose the primary use, not every possible use. |
 | `summary` | string | One concise factual sentence, 20-280 characters, ending in a period. Describe what the resource is; do not use promotional or ranking claims. |
@@ -137,13 +137,12 @@ Use `safety.notes` for concise, resource-specific cautions. For most early ecosy
 
 ## Validation
 
-The validation script is offline. It checks JSON Schema constraints plus Awesome Blood URL policy, UTF-8 byte-order marks, surrounding whitespace, single-sentence summaries, duplicate maintainer and link entries, ordered version bounds, and copyable-command hygiene.
+The validator is offline. It checks JSON Schema constraints plus Awesome Blood URL policy, UTF-8 byte-order marks, surrounding whitespace, single-sentence summaries, duplicate maintainer and link entries, ordered version bounds, and copyable-command hygiene.
 
-From a clone of this repository:
+It is written in Blood. From a clone of this repository, with [Blood](https://github.com/anomalyco/blood) 0.0.22 installed:
 
 ```bash
-python3 -m pip install --disable-pip-version-check --no-input --only-binary=:all: -r requirements-dev.txt
-python3 scripts/validate-resource-manifest.py /path/to/your/project/blood-resource.json
+blood run --release awesome_blood.main -- manifest validate /path/to/your/project/blood-resource.json
 ```
 
 A valid document prints:

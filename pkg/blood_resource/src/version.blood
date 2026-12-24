@@ -1,0 +1,81 @@
+/// Semantic versions, compared without limits on how large a number may be.
+namespace blood_resource
+
+pub struct Version {
+    core: Vec<str>,
+    pre: Vec<str>,
+}
+
+priv fn is_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn is_plain_number(s: str) -> bool { is_digits(s) && (s.len() == 1 || s.byte(0) != '0') }
+
+priv fn is_label(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if s.byte(i) != '-' && !std.text.is_ascii_alnum(s.byte(i)) { return false }
+    }
+    true
+}
+
+/// Reads `major.minor.patch[-pre][+build]`. Build data is checked and then dropped,
+/// because it never affects order.
+pub fn Version.parse(text: str) -> Option<Version> {
+    let (main, build) = cut_first(text, "+")
+    if build is .Some(b) {
+        for part in b.split(".") {
+            if !is_label(part) { return .None }
+        }
+    }
+    let (core_text, pre_text) = cut_first(main, "-")
+    let core: Vec<str> = [p.clone() for p in core_text.split(".")]
+    if core.len() != 3 { return .None }
+    for part in core {
+        if !is_plain_number(part) { return .None }
+    }
+    let pre: Vec<str> = []
+    if pre_text is .Some(p) {
+        for part in p.split(".") {
+            if !is_label(part) || (is_digits(part) && !is_plain_number(part)) { return .None }
+            pre.push(part.clone())
+        }
+    }
+    .Some(Version { core: move core, pre: move pre })
+}
+
+/// Compares two numbers written without leading zeros.
+priv fn number_order(a: str, b: str) -> Ordering {
+    let o = a.len().cmp(b.len())
+    if !(o is .Equal) { return o }
+    a.cmp(b)
+}
+
+pub fn Version.order(a: Version, b: Version) -> Ordering {
+    for i in 0..3 {
+        let o = number_order(a.core[i], b.core[i])
+        if !(o is .Equal) { return o }
+    }
+    // A release comes after every one of its pre-releases.
+    if a.pre.is_empty() { return if b.pre.is_empty() { .Equal } else { .Greater } }
+    if b.pre.is_empty() { return .Less }
+    let i = 0u64
+    while i < a.pre.len() && i < b.pre.len() {
+        let x = a.pre[i].clone()
+        let y = b.pre[i].clone()
+        i = i + 1
+        let o: Ordering = match (is_digits(x), is_digits(y)) {
+            (true, true) => number_order(x, y),
+            (true, false) => .Less,
+            (false, true) => .Greater,
+            (false, false) => x.cmp(y),
+        }
+        if !(o is .Equal) { return o }
+    }
+    a.pre.len().cmp(b.pre.len())
+}
