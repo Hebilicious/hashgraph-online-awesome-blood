@@ -6,33 +6,41 @@
 
 <h1 align="center">Awesome Blood</h1>
 
-<p align="center">A curated list of resources for the Blood programming language.</p>
+<p align="center">A curated list of guides, packages, tools, and examples for the Blood programming language.</p>
 
 <p align="center">
-  <img src="assets/blood.svg" alt="Blood" width="320">
+  <a href="https://hol.org/blood-lang">
+    <img src="assets/awesome-blood-hol.png" alt="Awesome Blood by HOL" width="960">
+  </a>
 </p>
 
 <p align="center">
   <a href="#contributing"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome"></a>
-  <a href="https://opensource.org/licenses/Apache-2.0"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache 2.0"></a>
-  <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/Canonical-anomalyco%2Fblood-24292f" alt="Canonical Blood repository"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache 2.0"></a>
+  <a href="https://hol.org/blood-lang"><img src="https://img.shields.io/badge/Browse-Registry-green" alt="Browse the HOL Blood registry"></a>
+  <a href="https://github.com/hashgraph-online/awesome-blood/actions/workflows/catalog-quality.yml"><img src="https://github.com/hashgraph-online/awesome-blood/actions/workflows/catalog-quality.yml/badge.svg?branch=main" alt="Catalog quality status"></a>
+  <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/Canonical-anomalyco%2Fblood-dc1f3a" alt="Canonical Blood repository"></a>
+  <a href="https://github.com/sponsors/hashgraph-online"><img src="https://img.shields.io/badge/Sponsor%20HOL-GitHub%20Sponsors-ea4aaa" alt="Sponsor HOL on GitHub"></a>
 </p>
 
 <p align="center">
   Blood is a systems programming language that compiles to native code and WebAssembly, with compile-time ownership checks, typed effects, structured concurrency, incremental tooling, and a batteries-included first-party package ecosystem.
 </p>
 
+<p align="center">
+  <a href="https://hol.org/blood-lang"><strong>Search the registry on HOL</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#start-here">Start here</a>
+  &nbsp;·&nbsp;
+  <a href="#contributing">Add a resource</a>
+</p>
+
 > [!WARNING]
 > **Blood is early pre-alpha and will change a lot, with no backward compatibility before 1.0.** The ownership checker has known gaps. The cryptography and TLS are unaudited. **Do not use them in production.** Review the upstream security policy and release notes before experimenting.
 
-This catalog covers only Anomaly's Blood at [`anomalyco/blood`](https://github.com/anomalyco/blood) and [`blood-lang.org`](https://blood-lang.org/). It does not cover unrelated projects named Blood, including the separate `jkindrix/blood` research compiler.
-
-The ecosystem is new, so this list intentionally starts small and authoritative. Entries favor canonical documentation, verified public project resources, and clearly labeled independent coverage over exhaustive deep links or speculative ecosystem padding.
-
-The README is the human-readable source catalog. `blood.json` is the generated machine-readable index for registry and automation consumers. Resource authors can also publish reusable metadata in their own repositories with the [`blood-resource.json` manifest specification](docs/resource-manifest.md).
-
 ## Contents
 
+- [Start Here](#start-here)
 - [Official](#official)
 - [Documentation](#documentation)
 - [Compiler & Toolchain](#compiler--toolchain)
@@ -43,9 +51,30 @@ The README is the human-readable source catalog. `blood.json` is the generated m
 - [Benchmarks & Verification](#benchmarks--verification)
 - [Community](#community)
 - [Articles & Media](#articles--media)
+- [Registry & Catalog Data](#registry--catalog-data)
 - [Contributing](#contributing)
+- [License](#license)
 
 ---
+
+## Start Here
+
+| If you want to | Go to |
+| --- | --- |
+| Get an overview and install Blood | [Official](#official) |
+| Learn syntax, ownership, and effects | [Documentation](#documentation) |
+| Read or run working programs | [Examples & Demos](#examples--demos) |
+| Find a library for your project | [Standard Library & Packages](#standard-library--packages) |
+| Set up your editor | [Editor & IDE](#editor--ide) |
+| Give a coding agent the official Blood instructions | [Compiler & Toolchain](#compiler--toolchain) |
+| Check performance claims and their limits | [Benchmarks & Verification](#benchmarks--verification) |
+| Ask a question or report a bug | [Community](#community) |
+
+### What this list covers
+
+This catalog covers only Anomaly's Blood at [`anomalyco/blood`](https://github.com/anomalyco/blood) and [`blood-lang.org`](https://blood-lang.org/). It does not cover unrelated projects named Blood, including the separate `jkindrix/blood` research compiler.
+
+The ecosystem is new, so this list intentionally starts small and authoritative. Entries favor canonical documentation, verified public project resources, and clearly labeled independent coverage over exhaustive deep links or speculative ecosystem padding.
 
 ## Official
 
@@ -115,14 +144,32 @@ The README is the human-readable source catalog. `blood.json` is the generated m
 
 Independent articles are context, not canonical documentation. Prefer the official guides, release notes, and security policy for current language behavior.
 
+## Registry & Catalog Data
+
+| Where | What it is for |
+| --- | --- |
+| [HOL Blood registry](https://hol.org/blood-lang) | Search and filter Blood resources in the browser. |
+| This README | The human-readable source catalog. Edit entries here. |
+| [`blood.json`](blood.json) | The generated machine-readable index for registry and automation consumers. |
+| [`blood-resource.json` manifest](docs/resource-manifest.md) | Reusable metadata that resource authors can publish in their own repositories. |
+
+HOL reviews what it imports, so a new entry in this list does not appear in the registry automatically. A listing in either place is not a security audit or an endorsement of production readiness.
+
 ## Contributing
 
-Contributions are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request. In short: add one authoritative resource per line, use HTTPS canonical links, keep descriptions concise, preserve alphabetical order, and validate your change offline. Authors with a public `blood-resource.json` manifest can link it in the pull request as additional machine-readable metadata.
+Contributions are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request. In short:
 
-Every pull request author must star this repository before merge. The trusted automation publishes both the catalog contribution gate and the repository star requirement on the pull request head without executing pull-request code.
+1. Add one authoritative resource per line, using its canonical HTTPS link.
+2. Keep the description concise and factual, and preserve alphabetical order within the section.
+3. Validate your change offline with the checks in the contributing guide.
+4. Star this repository. Every pull request author must do this before merge.
+
+Authors with a public `blood-resource.json` manifest can link it in the pull request as additional machine-readable metadata.
+
+The trusted automation publishes both the catalog contribution gate and the repository star requirement on the pull request head without executing pull-request code.
 
 ## License
 
 This list and its validation automation are available under the [Apache License 2.0](LICENSE), matching the licensing pattern used by the sibling Awesome catalog infrastructure.
 
-Blood itself is a separate project with its own license and terms. Linked resources remain the property of their respective owners. The Blood logo in `assets/blood.svg` is copied from the MIT-licensed [`anomalyco/blood`](https://github.com/anomalyco/blood) repository.
+Blood itself is a separate project with its own license and terms. Linked resources remain the property of their respective owners. The Blood logo in `assets/blood.svg` and the droplet mark in `assets/awesome-blood-hol.png` come from the MIT-licensed [`anomalyco/blood`](https://github.com/anomalyco/blood) repository.
