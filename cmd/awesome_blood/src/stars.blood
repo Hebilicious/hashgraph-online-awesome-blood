@@ -31,7 +31,7 @@ priv fn publish_star(repository: str, pull: PullRequest, starred: bool, run_url:
         else if starred { ("success", "Pull request author stars this repository") }
         else { ("failure", "Author star is not visible to GitHub's API") }
     let line = "$STAR_CONTEXT for PR #${pull.number}: $state"
-    if status_now(repository, pull.head_sha, STAR_CONTEXT)? == Option.Some(state.clone()) {
+    if status_now(repository, pull.head_sha, STAR_CONTEXT)? is .Some((now, _)) && now == state {
         say("Unchanged $line")
         return
     }

@@ -145,24 +145,18 @@ test "revision names cannot be options or ranges" {
     for bad in ["", "--output=x", "a..b", "main/", "a b", "a;b", "a:b", "$$x", "a\nb"] { assert !is_git_ref(bad) }
 }
 
-fn target(url: str) -> Entry { Entry { section: "Community", line: 1, name: "N", url: url.clone(), description: "D" } }
-
 test "scan targets are repositories only, once each" {
     let rows = scan_targets([
-        target("https://github.com/example/one"),
-        target("https://github.com/example/one/tree/dev"),
-        target("https://github.com/example"),
-        target("https://github.com/example/.."),
-        target("https://github.com/example/a$$(id)"),
-        target("https://example.com/example/two"),
+        "https://github.com/example/one",
+        "https://github.com/Example/ONE/tree/dev",
+        "https://github.com/example",
+        "https://github.com/example/..",
+        "https://github.com/example/a$$(id)",
+        "https://example.com/example/two",
     ])
-    assert rows.len() == 1
-    let whole = contribution_report("main", "t", check_catalog(""), [])
-    assert whole.contains("\"valid\": false") && whole.contains("\"scan_matrix\": []")
+    assert rows == [Target { owner: "example", repo: "one" }]
 }
 
-test "the scan matrix is one line of step output" {
-    let list = check_catalog(readme("Official", ["- [One](https://github.com/a/one) - first thing.", "- [Site](https://example.org/x) - second thing."], true)).entries
-    assert matrix_line(list).starts_with("matrix=[{\"owner\": \"a\",\"repo\": \"one\",") && matrix_line(list).lines().len() == 1
-    assert matrix_line([]) == "matrix=[]\n"
+test "the local report says when a list is not valid" {
+    assert contribution_report("main", "t", check_catalog(""), []).contains("\"valid\": false")
 }

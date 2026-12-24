@@ -1,0 +1,222 @@
+/// The part of a scanner report that leaves the job which touched project code. It holds only
+/// numbers, digests and fixed words, so nothing a project wrote can travel in it. The same
+/// reader takes the scanner's own report and our shorter copy, which keeps the same keys.
+namespace awesome_blood
+
+pub const RECORD_VERSION: str = "blood-scan-result.v2"
+pub const SCORE_VERSION: str = "blood-scan-score.v2"
+const GATES: [str; 4] = ["clear", "review", "blocked", "unknown"]
+const GRADES: [str; 5] = ["A", "B", "C", "D", "F"]
+const LEVELS: [str; 3] = ["high", "medium", "low"]
+const PROFILES: [str; 4] = ["default", "public-registry", "strict-security", "first-party"]
+const PARTS: [str; 6] = ["security", "conformance", "provenance", "authority", "maintenance", "transparency"]
+const WEIGHTS: [u64; 6] = [30, 20, 15, 15, 10, 10]
+const SEVERITIES: [str; 5] = ["critical", "high", "medium", "low", "info"]
+const MAX_RULES: u64 = 200
+/// Keeps the exact arithmetic of the score inside 64 bits.
+const MAX_POINTS: u64 = 200
+const MAX_COUNT: u64 = 1_000_000
+
+pub struct ScanRecord {
+    pub commit: str,
+    pub tree_digest: str,
+    pub scanner_version: str,
+    pub ruleset_version: str,
+    pub ruleset_digest: str,
+    pub profile: str,
+    pub gate: str,
+    /// `.None` when part of the project was not checked.
+    pub score: Option<u64>,
+    pub grade: str,
+    pub confidence: str,
+    /// Earned and possible points, in the order of `PARTS`.
+    pub parts: Vec<(u64, u64)>,
+    /// Findings by severity, in the order of `SEVERITIES`.
+    pub counts: Vec<u64>,
+    /// Rules that failed.
+    pub failed: Vec<str>,
+    pub complete: bool,
+    pub files_seen: u64,
+    pub files_checked: u64,
+    pub scanned_at: str,
+    pub expires_at: str,
+    pub result_hash: str,
+}
+
+pub struct BadRecord { pub why: str }
+
+priv fn is_known(s: str, words: [str]) -> bool {
+    for w in words { if w == s { return true } }
+    false
+}
+
+priv fn made_of(s: str, low: u64, high: u64, extra: str, digits_only: bool) -> bool {
+    if s.len() < low || s.len() > high { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if std.text.is_ascii_digit(b) || (!digits_only && std.text.is_ascii_alpha(b)) { continue }
+        let allowed = false
+        for j in 0..extra.len() { if extra.byte(j) == b { allowed = true } }
+        if !allowed { return false }
+    }
+    true
+}
+
+pub fn is_digest(s: str) -> bool {
+    if !s.starts_with("sha256:") || s.len() != 71 { return false }
+    for i in 7..71 {
+        let b = s.byte(i)
+        if !(std.text.is_ascii_digit(b) || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
+/// "2026-12-24T15:08:43Z"
+pub fn is_utc_second(s: str) -> bool {
+    if s.len() != 20 { return false }
+    let shape = "0000-00-00T00:00:00Z"
+    for i in 0..20 {
+        let want = shape.byte(i)
+        if want == '0' { if !std.text.is_ascii_digit(s.byte(i)) { return false } } else if s.byte(i) != want { return false }
+    }
+    true
+}
+
+pub fn is_version(s: str) -> bool { made_of(s, 5, 20, ".", true) }
+
+priv fn need_text(v: std.json.Value, key: str) -> str fails { BadRecord } {
+    let .Some(s) = text_at(v, key) else { fail BadRecord { why: "$key is missing" } }
+    s
+}
+
+priv fn need_count(v: std.json.Value, key: str) -> u64 fails { BadRecord } {
+    let .Some(n) = number_at(v, key) else { fail BadRecord { why: "$key is not a number" } }
+    if n > MAX_COUNT { fail BadRecord { why: "$key is too large" } }
+    n
+}
+
+/// The score that the parts and the gate give, by the published method.
+pub fn score_from(gate: str, parts: [(u64, u64)]) -> Option<u64> {
+    if gate == "unknown" { return .None }
+    if gate == "blocked" { return .Some(0) }
+    // Exact fractions over one shared denominator, so nothing is rounded twice.
+    let weight: u64 = 0
+    let below: u64 = 1
+    for i in 0..parts.len {
+        if parts[i].1 == 0 { continue }
+        weight += WEIGHTS[i]
+        below = below * parts[i].1
+    }
+    if weight == 0 { return .None }
+    let above: u64 = 0
+    for i in 0..parts.len {
+        if parts[i].1 == 0 { continue }
+        above = above + WEIGHTS[i] * parts[i].0 * (below / parts[i].1)
+    }
+    let score = 100 * above / (weight * below)
+    .Some(if gate == "review" && score > 69 { 69 } else { score })
+}
+
+pub fn grade_for(score: u64) -> str {
+    if score >= 90 { "A" } else if score >= 80 { "B" } else if score >= 70 { "C" } else if score >= 60 { "D" } else { "F" }
+}
+
+/// Reads one record and refuses anything that is unknown, out of range or does not add up.
+/// `commit` is what our own `git` said, never what the report says.
+pub fn read_record(v: std.json.Value, commit: str) -> ScanRecord fails { BadRecord } {
+    if need_text(v, "schemaVersion")? != RECORD_VERSION { fail BadRecord { why: "schemaVersion is not known" } }
+    let tool = value_at(v, "tool")
+    let decision = value_at(v, "decision")
+    let coverage = value_at(v, "coverage")
+    let seal = value_at(v, "integrity")
+    if need_text(tool, "name")? != "blood-scanner" || need_text(tool, "scoreVersion")? != SCORE_VERSION { fail BadRecord { why: "the tool or score version is not known" } }
+    let parts: Vec<(u64, u64)> = []
+    let .Some(found) = items_of(value_at(decision, "dimensions")) else { fail BadRecord { why: "dimensions are missing" } }
+    if found.len() != PARTS.len { fail BadRecord { why: "dimensions are not the six known parts" } }
+    for i in 0..found.len() {
+        let (earned, possible) = (need_count(found[i], "earned")?, need_count(found[i], "possible")?)
+        if need_text(found[i], "id")? != PARTS[i] || earned > possible || possible > MAX_POINTS { fail BadRecord { why: "a dimension is out of range" } }
+        parts.push((earned, possible))
+    }
+    let counts: Vec<u64> = []
+    for s in SEVERITIES { counts.push(need_count(value_at(v, "severityCounts"), s)?) }
+    let failed: Vec<str> = []
+    let .Some(rules) = items_of(value_at(v, "rules")) else { fail BadRecord { why: "rules are missing" } }
+    if rules.len() > MAX_RULES { fail BadRecord { why: "there are too many rules" } }
+    for r in rules {
+        let id = need_text(r, "id")?
+        if !made_of(id, 3, 60, "_", false) { fail BadRecord { why: "a rule name is not valid" } }
+        if need_text(r, "outcome")? == "failed" { failed.push(id) }
+    }
+    let .Some(complete) = value_at(coverage, "complete").as_bool() else { fail BadRecord { why: "complete is not true or false" } }
+    let out = ScanRecord {
+        commit: std.text.lower(commit),
+        tree_digest: need_text(value_at(v, "input"), "treeDigest")?,
+        scanner_version: need_text(tool, "version")?,
+        ruleset_version: need_text(tool, "rulesetVersion")?,
+        ruleset_digest: need_text(tool, "rulesetDigest")?,
+        profile: need_text(tool, "profile")?,
+        gate: need_text(decision, "gate")?,
+        score: number_at(decision, "score"),
+        grade: text_at(decision, "grade") ?? "",
+        confidence: need_text(decision, "confidence")?,
+        parts,
+        counts,
+        failed,
+        complete,
+        files_seen: need_count(coverage, "filesSeen")?,
+        files_checked: need_count(coverage, "filesChecked")?,
+        scanned_at: need_text(seal, "scannedAt")?,
+        expires_at: need_text(seal, "expiresAt")?,
+        result_hash: need_text(seal, "resultHash")?,
+    }
+    if !is_commit(out.commit) { fail BadRecord { why: "the commit is not valid" } }
+    if !is_digest(out.tree_digest) || !is_digest(out.ruleset_digest) || !is_digest(out.result_hash) { fail BadRecord { why: "a digest is not valid" } }
+    if !is_version(out.scanner_version) || !is_version(out.ruleset_version) { fail BadRecord { why: "a version is not valid" } }
+    if !is_utc_second(out.scanned_at) || !is_utc_second(out.expires_at) { fail BadRecord { why: "a time is not valid" } }
+    if !is_known(out.gate, GATES[..]) || !is_known(out.confidence, LEVELS[..]) || !is_known(out.profile, PROFILES[..]) { fail BadRecord { why: "a fixed word is not known" } }
+    if out.files_checked > out.files_seen { fail BadRecord { why: "more files were checked than seen" } }
+    if !out.complete && out.gate != "unknown" && out.gate != "blocked" { fail BadRecord { why: "a partial scan has a gate" } }
+    if out.score != score_from(out.gate, out.parts[..]) { fail BadRecord { why: "the score does not follow from its parts" } }
+    // A blocked project keeps its 0 when the scan was partial, but gets no grade.
+    let grade = if out.complete && out.score is .Some(n) { grade_for(n) } else { "" }
+    if out.grade != grade { fail BadRecord { why: "the grade does not follow from the score" } }
+    let (critical, high) = (out.counts[0], out.counts[1])
+    if critical > 0 && out.gate != "blocked" { fail BadRecord { why: "a critical finding does not block" } }
+    if (high > 0 && out.gate == "clear") || (high == 0 && out.gate == "review") { fail BadRecord { why: "the gate does not follow from the findings" } }
+    out
+}
+
+pub fn record_json(r: ScanRecord) -> Json {
+    let parts: Vec<Json> = []
+    for i in 0..r.parts.len() {
+        parts.push(Json.Object([("id", text(PARTS[i])), ("weight", Json.Int(WEIGHTS[i])), ("earned", Json.Int(r.parts[i].0)), ("possible", Json.Int(r.parts[i].1))]))
+    }
+    let counts: Vec<(str, Json)> = []
+    for i in 0..r.counts.len() { counts.push((SEVERITIES[i].clone(), Json.Int(r.counts[i]))) }
+    let rules: Vec<Json> = []
+    for id in r.failed { rules.push(Json.Object([("id", text(id)), ("outcome", text("failed"))])) }
+    Json.Object([
+        ("schemaVersion", text(RECORD_VERSION)),
+        ("input", Json.Object([("commit", text(r.commit)), ("treeDigest", text(r.tree_digest))])),
+        ("tool", Json.Object([
+            ("name", text("blood-scanner")),
+            ("version", text(r.scanner_version)),
+            ("rulesetVersion", text(r.ruleset_version)),
+            ("rulesetDigest", text(r.ruleset_digest)),
+            ("scoreVersion", text(SCORE_VERSION)),
+            ("profile", text(r.profile)),
+        ])),
+        ("decision", Json.Object([
+            ("gate", text(r.gate)),
+            ("score", if r.score is .Some(n) { Json.Int(n) } else { Json.Null }),
+            ("grade", if r.grade.is_empty() { Json.Null } else { text(r.grade) }),
+            ("confidence", text(r.confidence)),
+            ("dimensions", Json.List(parts)),
+        ])),
+        ("severityCounts", Json.Object(counts)),
+        ("rules", Json.List(rules)),
+        ("coverage", Json.Object([("complete", Json.Bool(r.complete)), ("filesSeen", Json.Int(r.files_seen)), ("filesChecked", Json.Int(r.files_checked))])),
+        ("integrity", Json.Object([("scannedAt", text(r.scanned_at)), ("expiresAt", text(r.expires_at)), ("resultHash", text(r.result_hash))])),
+    ])
+}

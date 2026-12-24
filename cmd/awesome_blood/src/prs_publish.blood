@@ -16,6 +16,8 @@ pub struct Verdict {
     pub passed: bool,
     pub reasons: Vec<str>,
     pub entries: u64,
+    /// Addresses of the changed entries.
+    pub urls: Vec<str> = [],
 }
 
 priv fn is_known_section(s: str) -> bool {
@@ -42,6 +44,7 @@ pub fn read_verdict(v: std.json.Value) -> Verdict fails { Unread } {
     }
     let .Some(entries) = items_of(value_at(v, "changed_entries")) else { fail Unread { why: "$bad invalid changed entries" } }
     if entries.len() > 50 { fail Unread { why: "$bad invalid changed entries" } }
+    let urls: Vec<str> = []
     for e in entries {
         let name = text_at(e, "name") ?? ""
         let url = text_at(e, "url") ?? ""
@@ -49,8 +52,9 @@ pub fn read_verdict(v: std.json.Value) -> Verdict fails { Unread } {
         if blood_resource.char_count(name) > 200 || blood_resource.char_count(url) > 1000 || blood_resource.has_control(name) || blood_resource.has_control(url) {
             fail Unread { why: "$bad unsafe changed-entry text" }
         }
+        urls.push(url)
     }
-    Verdict { number, head_sha: std.text.lower(head_sha), passed: state == "success", reasons, entries: entries.len() }
+    Verdict { number, head_sha: std.text.lower(head_sha), passed: state == "success", reasons, entries: entries.len(), urls }
 }
 
 pub fn read_verdicts(body: str) -> Vec<Verdict> fails { Unread } {
@@ -64,7 +68,7 @@ pub fn read_verdicts(body: str) -> Vec<Verdict> fails { Unread } {
 
 /// A failing verdict for the pull request that started the workflow, built from the event.
 /// Used when the report is missing or refused, so that pull request never keeps an old pass.
-priv fn event_verdict() -> Option<Verdict> needs { std.sys.Env } {
+pub fn event_verdict() -> Option<Verdict> needs { std.sys.Env } {
     let number = try { env_text("FALLBACK_PR_NUMBER").parse_u64()? } catch { _ => return .None }
     let head_sha = env_text("FALLBACK_HEAD_SHA")
     if number == 0 || !is_sha(head_sha) || !is_login(env_text("FALLBACK_AUTHOR")) || !is_repository(env_text("FALLBACK_HEAD_REPOSITORY")) { return .None }
@@ -103,35 +107,49 @@ pub fn comment_body(v: Verdict, repository: str, run_url: str) -> str {
 
 /// Our earlier comment. Only one written by the workflow account counts, so a person cannot
 /// plant the marker and have their comment edited.
-priv fn our_comment(repository: str, number: u64) -> Option<(u64, str)> needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+priv fn our_comment(repository: str, number: u64, marker: str) -> Option<(u64, str)> needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
     for item in github_list("/repos/$repository/issues/$number/comments", 10)? {
         if text_at(value_at(item, "user"), "login") != Option.Some(COMMENT_AUTHOR) { continue }
         let body = text_at(item, "body") ?? ""
-        if !body.contains(COMMENT_MARKER) { continue }
+        if !body.contains(marker) { continue }
         if number_at(item, "id") is .Some(id) { return .Some((id, body)) }
     }
     .None
 }
 
-priv fn publish_comment(repository: str, v: Verdict, run_url: str, dry_run: bool) needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { NoAnswer } {
-    let body = comment_body(v, repository, run_url)
-    match our_comment(repository, v.number)? {
+/// Writes the one comment that carries `marker`. `quiet` means there is nothing to say, so only
+/// a comment that already exists is brought up to date.
+pub fn put_comment(repository: str, number: u64, marker: str, what: str, body: str, quiet: bool, dry_run: bool) needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { NoAnswer } {
+    match our_comment(repository, number, marker)? {
         .None => {
-            if v.passed && v.entries == 0 { say("Skipped contribution comment for PR #${v.number}: passing non-catalog pull request") }
-            else if dry_run { say("Dry run: would create the contribution comment for PR #${v.number}") }
+            if quiet { say("Skipped $what comment for PR #$number: passing non-catalog pull request") }
+            else if dry_run { say("Dry run: would create the $what comment for PR #$number") }
             else {
-                github_send("POST", "/repos/$repository/issues/${v.number}/comments", [("body", body)])?
-                say("Created contribution comment for PR #${v.number}")
+                github_send("POST", "/repos/$repository/issues/$number/comments", [("body", body.clone())])?
+                say("Created $what comment for PR #$number")
             }
         },
         .Some((id, old)) => {
-            if old == body { say("Unchanged contribution comment for PR #${v.number}") }
-            else if dry_run { say("Dry run: would update the contribution comment for PR #${v.number}") }
+            if old == body { say("Unchanged $what comment for PR #$number") }
+            else if dry_run { say("Dry run: would update the $what comment for PR #$number") }
             else {
-                github_send("PATCH", "/repos/$repository/issues/comments/$id", [("body", body)])?
-                say("Updated contribution comment for PR #${v.number}")
+                github_send("PATCH", "/repos/$repository/issues/comments/$id", [("body", body.clone())])?
+                say("Updated $what comment for PR #$number")
             }
         },
+    }
+}
+
+/// Sets one status unless the commit already has it. The words count too, since a scan can
+/// change its result without changing its state.
+pub fn put_status(repository: str, number: u64, sha: str, context: str, state: str, description: str, run_url: str, dry_run: bool) needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { NoAnswer } {
+    if status_now(repository, sha, context)? == Option.Some((state.clone(), description.clone())) {
+        say("Unchanged $context for PR #$number: $state")
+    } else if dry_run {
+        say("Dry run: would publish $context for PR #$number: $state")
+    } else {
+        set_status(repository, sha, context, state, description, run_url)?
+        say("Published $context for PR #$number: $state")
     }
 }
 
@@ -151,15 +169,8 @@ pub fn is_current(repository: str, number: u64, head_sha: str) -> bool needs { s
 priv fn publish_one(repository: str, v: Verdict, run_url: str, dry_run: bool) needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { NoAnswer } {
     if !is_current(repository, v.number, v.head_sha)? { return }
     let state = if v.passed { "success" } else { "failure" }
-    if status_now(repository, v.head_sha, GATE_CONTEXT)? == Option.Some(state.clone()) {
-        say("Unchanged $GATE_CONTEXT for PR #${v.number}: $state")
-    } else if dry_run {
-        say("Dry run: would publish $GATE_CONTEXT for PR #${v.number}: $state")
-    } else {
-        set_status(repository, v.head_sha, GATE_CONTEXT, state, "Catalog contribution requirements ${if v.passed { "passed" } else { "failed" }}", run_url)?
-        say("Published $GATE_CONTEXT for PR #${v.number}: $state")
-    }
-    publish_comment(repository, v, run_url, dry_run)?
+    put_status(repository, v.number, v.head_sha, GATE_CONTEXT, state, "Catalog contribution requirements ${if v.passed { "passed" } else { "failed" }}", run_url, dry_run)?
+    put_comment(repository, v.number, COMMENT_MARKER, "contribution", comment_body(v, repository, run_url), v.passed && v.entries == 0, dry_run)?
 }
 
 /// Writing to GitHub is left to the workflow; a person runs with `--dry-run`.
