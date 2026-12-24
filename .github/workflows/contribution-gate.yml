@@ -3,7 +3,7 @@ name: Blood Contribution Gate
 # SECURITY BOUNDARY: this workflow uses pull_request_target so the repository can
 # write a required status and comment on pull requests from forks. It must never
 # check out, install, source, or execute pull-request code. The validation job
-# runs only default-branch scripts and fetches base/head README content through
+# runs only programs built from the default branch, without a cache, and fetches base/head README content through
 # bounded GitHub API calls as inert data. The publication job additionally treats
 # the generated report artifact as untrusted input and validates its schema before
 # using it in API paths or Markdown.
@@ -46,10 +46,9 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version-file: .python-version
+      - name: Build the list's tools
+        id: tools
+        uses: ./.github/actions/blood-tools
 
       - name: Validate pull request markdown as data
         env:
@@ -57,39 +56,10 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
           REPORT_JSON: ${{ runner.temp }}/blood-open-pr-validation.json
           REPORT_MD: ${{ runner.temp }}/blood-open-pr-validation.md
-        run: |
-          validator_args=(
-            --repository "$GITHUB_REPOSITORY"
-            --output-json "$REPORT_JSON"
-            --output-markdown "$REPORT_MD"
-          )
-          if [[ -n "$PR_NUMBER" ]]; then
-            validator_args+=(--pr-number "$PR_NUMBER")
-          fi
-          python3 scripts/validate-open-prs.py "${validator_args[@]}"
-
-      # The Blood commands run next to the Python scripts until both have agreed on real
-      # pull requests. They decide nothing yet, so a fault here only shows as a warning.
-      - name: Build the Blood commands
-        id: tools
-        if: always()
-        continue-on-error: true
-        uses: ./.github/actions/blood-tools
-
-      - name: Compare with the Blood command
-        if: always() && steps.tools.outcome == 'success'
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
           PROGRAM: ${{ steps.tools.outputs.program }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
         run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          "$PROGRAM" prs validate --pr-number "$PR_NUMBER" --output-json blood.json --output-markdown blood.md
-          diff <(jq -S 'del(.generated_at)' blood-open-pr-validation.json) <(jq -S 'del(.generated_at)' blood.json)
-          diff blood-open-pr-validation.md blood.md
-          echo "Both commands gave the same result."
+          "$PROGRAM" prs validate --repository "$GITHUB_REPOSITORY" --pr-number "$PR_NUMBER" \
+            --output-json "$REPORT_JSON" --output-markdown "$REPORT_MD"
 
       - name: Publish validation summary
         if: always()
@@ -130,10 +100,9 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version-file: .python-version
+      - name: Build the list's tools
+        id: tools
+        uses: ./.github/actions/blood-tools
 
       - name: Download validation report
         # A missing artifact must not strand a pull request without a gate result.
@@ -154,22 +123,5 @@ jobs:
           FALLBACK_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           FALLBACK_AUTHOR: ${{ github.event.pull_request.user.login }}
           FALLBACK_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
-        run: python3 scripts/publish-pr-checks.py --report "$REPORT_FILE"
-
-      # The Blood commands run next to the Python scripts until both have agreed on real
-      # pull requests. They decide nothing yet, so a fault here only shows as a warning.
-      - name: Build the Blood commands
-        id: tools
-        if: always()
-        continue-on-error: true
-        uses: ./.github/actions/blood-tools
-
-      - name: Compare with the Blood command
-        if: always() && steps.tools.outcome == 'success'
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
           PROGRAM: ${{ steps.tools.outputs.program }}
-          REPORT_FILE: ${{ runner.temp }}/blood-open-pr-validation/blood-open-pr-validation.json
-          SWEEP_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: '"$PROGRAM" prs publish --dry-run --report "$REPORT_FILE"'
+        run: '"$PROGRAM" prs publish --report "$REPORT_FILE"'

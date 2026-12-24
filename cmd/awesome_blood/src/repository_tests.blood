@@ -52,3 +52,70 @@ test "options are read strictly" {
     assert (try Options.parse(["--out"], ["--out"], [])) is .Err(_)
     assert (try Options.parse(["--quiet=1"], [], ["--quiet"])) is .Err(_)
 }
+
+/// Every file Git tracks here, as text.
+fn tracked() -> Vec<repo_rules.File> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    let listed = std.sys.Process.run_status(cmd)?
+    let out: Vec<repo_rules.File> = []
+    for path in listed.stdout.split("\0") {
+        if path.is_empty() || !std.sys.Fs.exists(path)? { continue }
+        out.push(repo_rules.File { path: path.clone(), text: std.text.from_utf8_lossy(std.sys.Fs.read(path)?) })
+    }
+    out
+}
+
+test "everything here is written in Blood and every workflow is safe" {
+    let files = provide { std.sys.Host } { tracked()? }
+    assert files.len() > 30
+    let faults = repo_rules.check(files)
+    for f in faults { provide { std.sys.Host } { std.sys.Stdio.eprintln(f) } }
+    assert faults.is_empty()
+}
+
+test "a planted script and a planted inline block are both found" {
+    let files = provide { std.sys.Host } { tracked()? }
+    files.push(repo_rules.File { path: "scripts/again.py", text: "print(1)\n" })
+    files.push(repo_rules.File { path: ".github/workflows/again.yml", text: "on: push\njobs:\n  a:\n    steps:\n      - run: |\n          python3 - <<'EOF'\n          print(1)\n          EOF\n" })
+    assert repo_rules.check(files).len() == 2
+}
+
+/// The rights a job asks for, as sorted `scope=level` words.
+fn rights(file: str, job: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, repo_rules.Refused } {
+    let values = repo_rules.read_values(std.sys.Fs.read_text(".github/workflows/$file")?)?
+    let start = "jobs/$job/permissions/"
+    let out: Vec<str> = []
+    for v in values {
+        if v.at().starts_with(start) { out.push("${v.key()}=${v.value}") }
+    }
+    std.text.join(out, " ")
+}
+
+test "each job that can write has only the rights it needs" {
+    provide { std.sys.Host } {
+        assert rights("contribution-gate.yml", "validate")? == "contents=read pull-requests=read"
+        assert rights("contribution-gate.yml", "publish")? == "actions=read contents=read pull-requests=write statuses=write"
+        assert rights("require-repo-star.yml", "publish")? == "contents=write pull-requests=read statuses=write"
+    }
+    let names: Vec<str> = []
+    let files = provide { std.sys.Host } { tracked()? }
+    for f in files {
+        if f.path.starts_with(".github/workflows/") {
+            names.push(f.path[18..].clone())
+            for line in f.text.lines() {
+                // The commit alone does not tell a reader which version it is.
+                if line.trim().starts_with("uses: ") && !line.contains("uses: ./") { assert line.contains(" # v") }
+            }
+        }
+    }
+    assert std.text.join(names, " ") == "audit-links.yml catalog-quality.yml contribution-gate.yml require-repo-star.yml scan-contributions.yml"
+}
+
+test "GitHub settings files are read" {
+    let bot = repo_rules.read_values(provide { std.sys.Host } { std.sys.Fs.read_text(".github/dependabot.yml")? })?
+    assert repo_rules.value_at(bot, "version") == Option.Some("2")
+    assert repo_rules.value_at(bot, "updates/0/package-ecosystem") == Option.Some("github-actions")
+    let funding = repo_rules.read_values(provide { std.sys.Host } { std.sys.Fs.read_text(".github/FUNDING.yml")? })?
+    assert repo_rules.value_at(funding, "github/0") == Option.Some("internet-dot")
+}

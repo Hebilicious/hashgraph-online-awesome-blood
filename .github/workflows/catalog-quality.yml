@@ -9,15 +9,11 @@ on:
       - "docs/**"
       - "examples/**"
       - "CONTRIBUTING.md"
-      - "scripts/**"
-      - "tests/**"
       - "cmd/**"
       - "pkg/**"
       - "workspace.blood"
       - "package.lock"
       - ".github/actions/**"
-      - "requirements-dev.txt"
-      - ".python-version"
       - ".github/workflows/**"
       - ".github/pull_request_template.md"
   push:
@@ -29,15 +25,11 @@ on:
       - "docs/**"
       - "examples/**"
       - "CONTRIBUTING.md"
-      - "scripts/**"
-      - "tests/**"
       - "cmd/**"
       - "pkg/**"
       - "workspace.blood"
       - "package.lock"
       - ".github/actions/**"
-      - "requirements-dev.txt"
-      - ".python-version"
       - ".github/workflows/**"
       - ".github/pull_request_template.md"
   workflow_dispatch:
@@ -53,7 +45,6 @@ permissions:
 jobs:
   quality:
     name: Offline catalog checks
-    # Python 3.12.10 does not have builds for every newest runner image; keep the pinned runtime supported.
     runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
@@ -62,47 +53,25 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version-file: .python-version
+      - name: Build the list's tools
+        id: tools
+        uses: ./.github/actions/blood-tools
 
-      - name: Install pinned development dependencies
-        # --only-binary avoids executing source-distribution build hooks for pure validation dependencies.
+      - name: Check the list, its index and the manifest example
+        env:
+          PROGRAM: ${{ steps.tools.outputs.program }}
         run: |
-          python3 -m pip install --disable-pip-version-check --no-input --only-binary=:all: -r requirements-dev.txt
-
-      - name: Run offline unit tests
-        run: python3 -m unittest discover -s tests -v
-
-      - name: Validate catalog structure, ordering, and generated index
-        run: |
-          python3 scripts/check-alphabetical.py README.md
-          python3 scripts/validate-catalog.py README.md
-          python3 scripts/generate_blood_json.py --check
-
-      - name: Validate resource manifest example
-        run: python3 scripts/validate-resource-manifest.py examples/blood-resource.example.json
+          set -euo pipefail
+          "$PROGRAM" catalog check README.md
+          "$PROGRAM" catalog index --check
+          "$PROGRAM" manifest validate examples/blood-resource.example.json
 
       - name: Validate changed catalog entries
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_REF_NAME: ${{ github.base_ref }}
-          EVENT_BEFORE: ${{ github.event.before }}
+          PROGRAM: ${{ steps.tools.outputs.program }}
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
           REPORT_FILE: ${{ runner.temp }}/contribution-validation.json
-        run: |
-          base_ref=""
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            base_ref="origin/$BASE_REF_NAME"
-          elif [[ -n "$EVENT_BEFORE" && "$EVENT_BEFORE" != "0000000000000000000000000000000000000000" ]]; then
-            base_ref="$EVENT_BEFORE"
-          fi
-
-          if [[ -n "$base_ref" ]]; then
-            python3 scripts/validate-contribution.py --base-ref "$base_ref" --output-json "$REPORT_FILE"
-          else
-            python3 scripts/validate-contribution.py --output-json "$REPORT_FILE"
-          fi
+        run: '"$PROGRAM" contribution validate --base-ref "$BASE" --output-json "$REPORT_FILE"'
 
   blood:
     name: Blood tools
@@ -124,15 +93,3 @@ jobs:
 
       - name: Test
         run: blood test --release
-
-      - name: Build
-        run: blood build awesome_blood.main -o "$RUNNER_TEMP/awesome_blood"
-
-      - name: Validate resource manifest example
-        run: '"$RUNNER_TEMP/awesome_blood" manifest validate examples/blood-resource.example.json'
-
-      - name: Check the catalog and its index
-        run: |
-          set -euo pipefail
-          "$RUNNER_TEMP/awesome_blood" catalog check README.md
-          "$RUNNER_TEMP/awesome_blood" catalog index --check

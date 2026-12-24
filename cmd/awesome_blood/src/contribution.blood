@@ -71,13 +71,31 @@ pub fn contribution_report(base: str, at: str, catalog: Catalog, changed: Vec<En
     ]))
 }
 
+const NO_COMMIT: str = "0000000000000000000000000000000000000000"
+
+/// The scan targets as one line of a GitHub step output.
+pub fn matrix_line(changed: Vec<Entry>) -> str {
+    let body = render(Json.List(scan_targets(changed)))
+    // Text values cannot hold a raw line break, so only layout is removed here.
+    let lines: Vec<str> = []
+    for line in body.lines() { lines.push(line.trim().clone()) }
+    "matrix=${std.text.join(lines, "")}\n"
+}
+
+/// Adds a line to a file that earlier steps may have written to.
+priv fn add_output(path: str, line: str) needs { std.sys.Fs } fails { Unread } {
+    let before = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => fail Unread { why: "$path is not text" } }
+    write_report(path, "$before$line")?
+}
+
 pub fn contribution_validate(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { Usage, Unread } {
-    let options = Options.parse(words, ["--base-ref", "--readme", "--output-json"], [])?
+    let options = Options.parse(words, ["--base-ref", "--readme", "--output-json", "--output-matrix"], [])?
     if !options.operands.is_empty() { fail Usage { why: "contribution validate takes no plain arguments" } }
     let base = options.value("--base-ref") ?? ""
     let head = read_file(options.value("--readme") ?? "README.md")?
     let catalog = check_catalog(head)
-    let changed: Vec<Entry> = if base.is_empty() { [] } else { changed_entries(readme_at(base)?, head) }
+    // A new branch has no earlier commit. Git writes that as zeros.
+    let changed: Vec<Entry> = if base.is_empty() || base == NO_COMMIT { [] } else { changed_entries(readme_at(base)?, head) }
     if options.value("--output-json") is .Some(path) {
         write_report(path, contribution_report(base, now_text(), catalog, changed))?
     }
@@ -85,6 +103,7 @@ pub fn contribution_validate(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Std
         say_faults(catalog.issues)
         return 1
     }
+    if options.value("--output-matrix") is .Some(path) { add_output(path, matrix_line(changed))? }
     let ending = if changed.len() == 1 { "y" } else { "ies" }
     say("Contribution validation passed: ${catalog.entries.len()} catalog entries, ${changed.len()} added or materially changed entr$ending.")
     0

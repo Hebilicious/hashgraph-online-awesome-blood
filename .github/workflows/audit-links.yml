@@ -18,34 +18,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version-file: .python-version
+      - name: Build the list's tools
+        id: tools
+        uses: ./.github/actions/blood-tools
 
       - name: Audit catalog links
+        env:
+          PROGRAM: ${{ steps.tools.outputs.program }}
         run: |
-          python3 scripts/audit-links.py README.md \
+          "$PROGRAM" links audit README.md \
             --output-json "$RUNNER_TEMP/link-audit.json" \
             --output-markdown "$RUNNER_TEMP/link-audit.md" \
             --workers 8
 
-      # The Blood commands run next to the Python scripts until both have agreed on real
-      # pull requests. They decide nothing yet, so a fault here only shows as a warning.
-      - name: Build the Blood commands
-        id: tools
-        if: always()
-        continue-on-error: true
-        uses: ./.github/actions/blood-tools
-
-      - name: Compare with the Blood command
-        if: always() && steps.tools.outcome == 'success'
-        continue-on-error: true
-        env:
-          PROGRAM: ${{ steps.tools.outputs.program }}
-        run: |
-          "$PROGRAM" links audit README.md --output-markdown "$RUNNER_TEMP/blood.md"
-          diff "$RUNNER_TEMP/link-audit.md" "$RUNNER_TEMP/blood.md"
 
       - name: Publish audit summary
         if: always()

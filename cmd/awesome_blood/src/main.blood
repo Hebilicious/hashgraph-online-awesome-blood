@@ -7,7 +7,7 @@ const USAGE: str = "usage: awesome_blood <command> [options]
   catalog check [README]                      check every entry of the list
   catalog index [--check] [--readme FILE] [--output FILE]
                                               write or compare blood.json
-  contribution validate [--base-ref REF] [--readme FILE] [--output-json FILE]
+  contribution validate [--base-ref REF] [--readme FILE] [--output-json FILE] [--output-matrix FILE]
                                               check the list and show what changed
   prs validate --output-json FILE [--output-markdown FILE] [--repository OWNER/NAME] [--pr-number N]
                                               check the list of each open pull request

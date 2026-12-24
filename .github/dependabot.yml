@@ -10,9 +10,3 @@ updates:
       github-actions:
         patterns:
           - "*"
-  - package-ecosystem: pip
-    directory: "/"
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 3
