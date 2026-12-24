@@ -14,6 +14,7 @@ EXPECTED = {
     "contribution-gate.yml",
     "require-repo-star.yml",
     "audit-links.yml",
+    "scan-contributions.yml",
 }
 
 
