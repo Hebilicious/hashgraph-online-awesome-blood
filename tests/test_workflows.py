@@ -131,6 +131,15 @@ class WorkflowTests(unittest.TestCase):
                     else:
                         self.assertNotEqual(permissions.get("contents"), "write")
 
+    def test_contribution_gate_publisher_can_comment_on_pull_requests(self) -> None:
+        document, _text = self.docs["contribution-gate.yml"]
+        jobs = document["jobs"]
+        self.assertEqual(
+            jobs["publish"]["permissions"],
+            {"actions": "read", "contents": "read", "pull-requests": "write", "statuses": "write"},
+        )
+        self.assertEqual(jobs["validate"]["permissions"], {"contents": "read", "pull-requests": "read"})
+
     def test_catalog_quality_exercises_resource_manifest_spec(self) -> None:
         _document, text = self.docs["catalog-quality.yml"]
         self.assertIn("schema/**", text)
