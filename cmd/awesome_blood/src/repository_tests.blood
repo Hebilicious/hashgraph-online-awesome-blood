@@ -96,6 +96,14 @@ test "each job that can write has only the rights it needs" {
     provide { std.sys.Host } {
         assert rights("contribution-gate.yml", "validate")? == "contents=read pull-requests=read"
         assert rights("contribution-gate.yml", "publish")? == "actions=read contents=read pull-requests=write statuses=write"
+        assert rights("scan-contributions.yml", "list")? == "contents=read pull-requests=read"
+        assert rights("scan-contributions.yml", "scan")? == "contents=read"
+        assert rights("scan-contributions.yml", "publish")? == "actions=read contents=read pull-requests=write statuses=write"
+        // The job that reads projects is never handed a token.
+        let scan = std.sys.Fs.read_text(".github/workflows/scan-contributions.yml")?
+        let from = scan.find("\n  scan:\n") ?? 0
+        let to = scan.find("\n  publish:\n") ?? 0
+        assert from > 0 && to > from && !scan[from..to].contains("github.token") && !scan[from..to].contains("secrets.")
         assert rights("require-repo-star.yml", "publish")? == "contents=write pull-requests=read statuses=write"
     }
     let names: Vec<str> = []

@@ -54,7 +54,7 @@ layer FakeGitHub(how: str): std.sys.Process {
         else if path == "/repos/fork/list/contents/README.md?ref=$HEAD" { file_json(if has(how, "broken") { "# Nothing\n" } else { head_list }) }
         else if path == "/repos/fork/list/contents/blood.json?ref=$HEAD" { file_json(if has(how, "stale") { "{}\n" } else { index_of(head_list) }) }
         else if path.contains("/statuses?") {
-            if has(how, "set") { "[{\"context\":\"Other\",\"state\":\"failure\"},{\"context\":\"$GATE_CONTEXT\",\"state\":\"success\"},{\"context\":\"$STAR_CONTEXT\",\"state\":\"success\"}]" } else { "[]" }
+            if has(how, "set") { "[{\"context\":\"Other\",\"state\":\"failure\"},{\"context\":\"$GATE_CONTEXT\",\"state\":\"success\",\"description\":\"Catalog contribution requirements passed\"},{\"context\":\"$STAR_CONTEXT\",\"state\":\"success\"}]" } else { "[]" }
         } else if path.contains("/issues/7/comments") {
             if has(how, "planted") { "[{\"id\":4,\"user\":{\"login\":\"Person\"},\"body\":\"$COMMENT_MARKER\"}]" }
             else if has(how, "ours") { "[{\"id\":4,\"user\":{\"login\":\"Person\"},\"body\":\"$COMMENT_MARKER\"},{\"id\":5,\"user\":{\"login\":\"github-actions[bot]\"},\"body\":\"$COMMENT_MARKER old\"}]" }

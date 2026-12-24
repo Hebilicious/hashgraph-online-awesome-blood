@@ -1,0 +1,132 @@
+/// `projects publish`: puts the scan results on each pull request. It runs in a job that never
+/// saw project code and reads the report as untrusted. Every value it prints is a number, a
+/// fixed word, a checked digest or a checked repository name.
+namespace awesome_blood
+
+const SCAN_CONTEXT: str = "Blood Contribution Scan"
+const SCAN_MARKER: str = "<!-- awesome-blood-project-scan -->"
+const RULES_PAGE: str = "https://github.com/hashgraph-online/blood-scanner/blob/main/docs/rules.md"
+const MAX_RULES_SHOWN: u64 = 20
+
+pub fn read_projects(v: std.json.Value) -> Vec<ProjectScan> fails { Unread } {
+    let .Some(items) = items_of(v) else { fail Unread { why: "the scan report has no list of projects" } }
+    if items.len() > 2000 { fail Unread { why: "the scan report has too many projects" } }
+    let out: Vec<ProjectScan> = []
+    for item in items {
+        let (owner, repo) = (text_at(item, "owner") ?? "", text_at(item, "repo") ?? "")
+        let named = scan_targets(["https://github.com/$owner/$repo"])
+        if named.len() != 1 || named[0].owner != owner || named[0].repo != repo { fail Unread { why: "the scan report names an invalid repository" } }
+        let state = text_at(item, "state") ?? ""
+        let inner = value_at(item, "report")
+        if state == "scanned" {
+            let commit = text_at(value_at(inner, "input"), "commit") ?? ""
+            let record = try { read_record(inner, commit)? } catch { BadRecord { why } => fail Unread { why: "the scan of $owner/$repo was refused: $why" } }
+            out.push(ProjectScan { target: named[0].clone(), state: .Scanned, record: .Some(record) })
+        } else if (state == "not-cloned" || state == "not-scanned") && inner.is_null() {
+            out.push(ProjectScan { target: named[0].clone(), state: if state == "not-cloned" { ScanState.NotCloned } else { ScanState.NotScanned }, record: .None })
+        } else { fail Unread { why: "the scan report has an invalid project state" } }
+    }
+    out
+}
+
+pub fn read_pull_scans(body: str) -> Vec<PullScan> fails { Unread } {
+    let v = try { std.json.Value.parse(body)? } catch { _ => fail Unread { why: "the scan report is not JSON" } }
+    if text_at(v, "schema_version") != Option.Some(SCANS_SCHEMA) { fail Unread { why: "the scan report has an unsupported schema" } }
+    let .Some(items) = items_of(value_at(v, "pulls")) else { fail Unread { why: "the scan report has no list of pull requests" } }
+    let out: Vec<PullScan> = []
+    for item in items {
+        let number = number_at(item, "pr_number") ?? 0
+        let head_sha = text_at(item, "head_sha") ?? ""
+        let left_out = number_at(item, "left_out") ?? 1_000_000
+        if number == 0 || !is_sha(head_sha) || left_out > 1000 { fail Unread { why: "the scan report has an invalid pull request" } }
+        let projects = read_projects(value_at(item, "projects"))?
+        if projects.len() > MAX_PULL_SCANS { fail Unread { why: "the scan report has too many projects for one pull request" } }
+        out.push(PullScan { number, head_sha: std.text.lower(head_sha), projects, left_out })
+    }
+    out
+}
+
+priv fn table_row(p: ProjectScan) -> str {
+    let name = "${p.target.owner}/${p.target.repo}"
+    let .Some(r) = p.record else {
+        let why = if p.state == ScanState.NotCloned { "The repository could not be read." } else { "The scan did not finish." }
+        return "| [`$name`](https://github.com/$name) | | No score | unknown | $why |\n"
+    }
+    let score = if r.score is .Some(n) { if r.grade.is_empty() { "$n/100" } else { "$n/100 (${r.grade})" } } else { "No score" }
+    let files = if r.complete { "All ${r.files_seen} files" } else { "Partial scan: ${r.files_checked} of ${r.files_seen} files" }
+    "| [`$name`](https://github.com/$name/tree/${r.commit}) | `${r.commit[..7]}` | $score | ${r.gate} | $files |\n"
+}
+
+pub fn scan_comment(p: PullScan, run_url: str) -> str {
+    let out = "$SCAN_MARKER\n### Project scan\n\n"
+    if p.projects.is_empty() { out.push("This pull request no longer adds or changes a GitHub project.\n\n") } else {
+        out.push("| Project | Commit | Score | Gate | Coverage |\n|---|---|---|---|---|\n")
+        for row in p.projects { out.push(table_row(row)) }
+        out.push("\n")
+    }
+    for row in p.projects {
+        let .Some(r) = row.record else { continue }
+        if r.failed.is_empty() { continue }
+        let names: Vec<str> = []
+        for id in r.failed { if names.len() < MAX_RULES_SHOWN { names.push("`$id`") } }
+        let more = if r.failed.len() > names.len() { " and ${r.failed.len() - names.len()} more" } else { "" }
+        out.push("Checks that `${row.target.owner}/${row.target.repo}` did not pass: ${std.text.join(names, ", ")}$more.\n\n")
+    }
+    if p.left_out > 0 { out.push("${p.left_out} more project(s) were not scanned. One pull request gets at most $MAX_PULL_SCANS scans.\n\n") }
+    out.push("The scan reads files as text and never runs them. It is advice for reviewers and does not decide whether a project is listed. ")
+    out.push("See [what each check means]($RULES_PAGE) and the [workflow run]($run_url).")
+    out
+}
+
+/// The scan is advice for now, so its status always passes. The words say what happened.
+pub fn scan_words(p: PullScan) -> str {
+    let total = p.projects.len() + p.left_out
+    if total == 0 { return "Advisory: no GitHub project to scan" }
+    let whole: u64 = 0
+    for row in p.projects { if row.record is .Some(r) && r.complete { whole += 1 } }
+    "Advisory: $whole of $total project(s) scanned completely"
+}
+
+priv fn publish_scan(repository: str, p: PullScan, run_url: str, dry_run: bool) needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { NoAnswer } {
+    if !is_current(repository, p.number, p.head_sha)? { return }
+    put_status(repository, p.number, p.head_sha, SCAN_CONTEXT, "success", scan_words(p), run_url, dry_run)?
+    put_comment(repository, p.number, SCAN_MARKER, "scan", scan_comment(p, run_url), p.projects.is_empty(), dry_run)?
+}
+
+pub fn projects_publish(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env } fails { Usage, Unread } {
+    let options = Options.parse(words, ["--repository", "--report", "--run-url"], ["--dry-run"])?
+    if !options.operands.is_empty() { fail Usage { why: "projects publish takes no plain arguments" } }
+    let .Some(path) = options.value("--report") else { fail Usage { why: "--report is needed" } }
+    let repository = repository_option(options)?
+    let run_url = options.value("--run-url") ?? env_text("SWEEP_RUN_URL")
+    let dry_run = options.has("--dry-run")
+    if github_token().is_empty() { fail Unread { why: "GITHUB_TOKEN is required" } }
+    if !is_run_url(run_url) { fail Unread { why: "--run-url or SWEEP_RUN_URL must be the github.com workflow-run URL" } }
+    if !may_write(dry_run) { fail Unread { why: "use --dry-run locally; publication is limited to GitHub Actions" } }
+    let pulls = try { read_pull_scans(read_file(path)?)? } catch {
+        Unread { why } => {
+            let .Some(v) = event_verdict() else { fail Unread { why } }
+            // An older result must not stay on the pull request as if it were current.
+            say_error("Scan report unavailable: $why")
+            try {
+                if is_current(repository, v.number, v.head_sha)? {
+                    put_status(repository, v.number, v.head_sha, SCAN_CONTEXT, "success", "Advisory: the scan gave no result", run_url, dry_run)?
+                    put_comment(repository, v.number, SCAN_MARKER, "scan", "$SCAN_MARKER\n### Project scan\n\nThe scan gave no result for the latest commit. See the [workflow run]($run_url).", false, dry_run)?
+                }
+            } catch { NoAnswer { why } => fail Unread { why } }
+            return 1
+        },
+    }
+    let failures: u64 = 0
+    for p in pulls {
+        try { publish_scan(repository, p, run_url, dry_run)? } catch {
+            NoAnswer { why } => {
+                failures += 1
+                say_error("ERROR: could not publish the scan of PR #${p.number}: $why")
+            },
+        }
+    }
+    if failures > 0 { fail Unread { why: "publication failed for $failures pull request(s)" } }
+    say("Scan results published for ${pulls.len()} pull request(s).")
+    0
+}

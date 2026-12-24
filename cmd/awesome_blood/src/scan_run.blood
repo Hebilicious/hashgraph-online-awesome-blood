@@ -1,0 +1,148 @@
+/// `projects scan`: clones projects and runs the released scanner on each. This is the one
+/// command that touches project code, so it runs in a job without a token, starts both
+/// programs with an almost empty environment, and writes only the fields of `ScanRecord`.
+namespace awesome_blood
+
+pub const SCANS_SCHEMA: str = "blood-project-scans.v1"
+const CLONE_LIMIT_NS: u64 = 300_000_000_000
+const SCAN_LIMIT_NS: u64 = 300_000_000_000
+/// Projects scanned for one pull request.
+pub const MAX_PULL_SCANS: u64 = 20
+const MAX_REPORT_BYTES: u64 = 67_108_864
+
+@derive(Eq)
+pub enum ScanState {
+    Scanned,
+    /// The repository could not be cloned.
+    NotCloned,
+    /// The scanner gave no usable report.
+    NotScanned,
+}
+
+pub fn ScanState.label(s: ScanState) -> str {
+    match s {
+        .Scanned => "scanned",
+        .NotCloned => "not-cloned",
+        .NotScanned => "not-scanned",
+    }
+}
+
+pub struct ProjectScan {
+    pub target: Target,
+    pub state: ScanState,
+    /// Set exactly when the state is `Scanned`.
+    pub record: Option<ScanRecord>,
+}
+
+pub struct PullScan {
+    pub number: u64,
+    pub head_sha: str,
+    pub projects: Vec<ProjectScan>,
+    /// Projects past `MAX_PULL_SCANS`.
+    pub left_out: u64,
+}
+
+/// Runs one program away from the checkout and without this process's environment. The answer
+/// is empty when the program did not finish with one of the `fine` codes.
+priv fn alone(program: str, args: Vec<str>, limit_ns: u64, fine: [u8]) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.cwd = "/"
+    cmd.env = Option.Some([
+        "PATH=${env_text("PATH")}",
+        "HOME=/nonexistent",
+        "LC_ALL=C",
+        "GIT_CONFIG_NOSYSTEM=1",
+        "GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_TERMINAL_PROMPT=0",
+        "GIT_ALLOW_PROTOCOL=https",
+        "GIT_LFS_SKIP_SMUDGE=1",
+    ])
+    cmd.timeout_ns = limit_ns
+    let ran = try { std.sys.Process.run_status(cmd)? } catch { _ => return .None }
+    if ran.timed_out { return .None }
+    let .Code { code } = ran.status else { return .None }
+    for f in fine { if f == code { return .Some(ran.stdout.clone()) } }
+    .None
+}
+
+/// `into` must not exist yet.
+pub fn scan_project(target: Target, scanner: str, into: str) -> ProjectScan needs { std.sys.Process, std.sys.Env } {
+    let missing = ProjectScan { target: target.clone(), state: .NotCloned, record: .None }
+    let url = "https://github.com/${target.owner}/${target.repo}"
+    let clone: Vec<str> = ["-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", "--", "$url.git", into.clone()]
+    if alone("git", clone, CLONE_LIMIT_NS, [0]) is .None { return missing }
+    let .Some(head) = alone("git", ["-C", into.clone(), "rev-parse", "--verify", "HEAD"], CLONE_LIMIT_NS, [0]) else { return missing }
+    let commit = std.text.trim(head).clone()
+    if !is_commit(commit) { return missing }
+    // 1 is a scan that found something and 3 a scan that could not read everything.
+    let failed = ProjectScan { target: target.clone(), state: .NotScanned, record: .None }
+    let .Some(report) = alone(scanner, ["scan", into.clone(), "--format", "json", "--repository", url, "--commit", commit.clone()], SCAN_LIMIT_NS, [0, 1, 3]) else { return failed }
+    if report.len() > MAX_REPORT_BYTES { return failed }
+    let v = try { std.json.Value.parse(report)? } catch { _ => return failed }
+    let record = try { read_record(v, commit)? } catch { BadRecord { .. } => return failed }
+    ProjectScan { target: target.clone(), state: .Scanned, record: .Some(record) }
+}
+
+pub fn projects_json(rows: Vec<ProjectScan>) -> Json {
+    let out: Vec<Json> = []
+    for r in rows {
+        out.push(Json.Object([
+            ("owner", text(r.target.owner)),
+            ("repo", text(r.target.repo)),
+            ("state", text(r.state.label())),
+            ("report", if r.record is .Some(found) { record_json(found) } else { Json.Null }),
+        ]))
+    }
+    Json.List(out)
+}
+
+pub fn pull_scans_report(at: str, pulls: Vec<PullScan>) -> str {
+    let rows: Vec<Json> = []
+    for p in pulls {
+        rows.push(Json.Object([
+            ("pr_number", Json.Int(p.number)),
+            ("head_sha", text(p.head_sha)),
+            ("left_out", Json.Int(p.left_out)),
+            ("projects", projects_json(p.projects)),
+        ]))
+    }
+    render(Json.Object([("schema_version", text(SCANS_SCHEMA)), ("generated_at", text(at)), ("pulls", Json.List(rows))]))
+}
+
+priv fn told_of(row: ProjectScan) -> str {
+    let name = "${row.target.owner}/${row.target.repo}"
+    let .Some(r) = row.record else { return "$name: ${row.state.label()}" }
+    let score = if r.score is .Some(n) { "$n/100" } else { "no score" }
+    "$name at ${r.commit[..7]}: ${r.gate}, $score"
+}
+
+/// `projects scan --pulls REPORT`: the projects that each pull request adds or changes.
+pub fn projects_scan(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Usage, Unread } {
+    let options = Options.parse(words, ["--pulls", "--scanner", "--work-dir", "--output-json"], [])?
+    if !options.operands.is_empty() { fail Usage { why: "projects scan takes no plain arguments" } }
+    let .Some(pulls) = options.value("--pulls") else { fail Usage { why: "--pulls is needed" } }
+    let .Some(output) = options.value("--output-json") else { fail Usage { why: "--output-json is needed" } }
+    let scanner = options.value("--scanner") ?? ""
+    let work = options.value("--work-dir") ?? ""
+    if !scanner.starts_with("/") || !work.starts_with("/") { fail Usage { why: "--scanner and --work-dir must be full paths" } }
+    if !github_token().is_empty() { fail Unread { why: "projects are scanned only where no GitHub token is set" } }
+    let out: Vec<PullScan> = []
+    let n: u64 = 0
+    for v in read_verdicts(read_file(pulls)?)? {
+        let row = PullScan { number: v.number, head_sha: v.head_sha.clone(), projects: [], left_out: 0 }
+        for target in scan_targets(v.urls[..]) {
+            if row.projects.len() == MAX_PULL_SCANS {
+                row.left_out += 1
+                continue
+            }
+            n += 1
+            let done = scan_project(target, scanner, "$work/project-$n")
+            say(told_of(done))
+            row.projects.push(done)
+        }
+        out.push(row)
+    }
+    write_report(output, pull_scans_report(now_text(), out))?
+    0
+}
