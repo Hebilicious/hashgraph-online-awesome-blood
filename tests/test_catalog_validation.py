@@ -45,7 +45,7 @@ class CatalogValidationTests(unittest.TestCase):
     def test_repository_readme_is_valid_and_seed_size_is_intentional(self) -> None:
         entries, issues = catalog_lib.validate_catalog_text((ROOT / "README.md").read_text(encoding="utf-8"))
         self.assertEqual(issues, [])
-        self.assertEqual(len(entries), 35)
+        self.assertEqual(len(entries), 36)
 
     def test_valid_fixture_passes(self) -> None:
         entries, issues = catalog_lib.validate_catalog_text(minimal_readme())

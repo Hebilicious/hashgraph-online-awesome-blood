@@ -15,7 +15,7 @@ class GenerateBloodJsonTests(unittest.TestCase):
         index = generate_blood_json.build_index((ROOT / "README.md").read_text(encoding="utf-8"))
         self.assertEqual(index["name"], "awesome-blood")
         self.assertEqual(index["total"], len(index["resources"]))
-        self.assertEqual(index["total"], 35)
+        self.assertEqual(index["total"], 36)
         self.assertIn("blood-resource-feed.schema.json", index["$schema"])
         self.assertTrue(any(category["id"] == "cli-tools" for category in index["categories"]))
         self.assertTrue(all(set(resource) >= {"name", "slug", "url", "description", "category", "origin"} for resource in index["resources"]))

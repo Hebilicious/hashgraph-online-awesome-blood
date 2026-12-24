@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "name": "awesome-blood",
   "source": "https://github.com/hashgraph-online/awesome-blood",
-  "total": 35,
+  "total": 36,
   "categories": [
     {
       "id": "official",
@@ -23,7 +23,7 @@
     {
       "id": "packages",
       "title": "Standard Library & Packages",
-      "count": 3
+      "count": 4
     },
     {
       "id": "editors",
@@ -205,6 +205,20 @@
       "github": {
         "owner": "anomalyco",
         "repo": "blood"
+      }
+    },
+    {
+      "name": "batatui",
+      "slug": "batatui",
+      "url": "https://github.com/orhun/batatui",
+      "description": "Terminal UI library for Blood, ported from Ratatui.",
+      "category": "packages",
+      "section": "Standard Library & Packages",
+      "origin": "community",
+      "host": "github.com",
+      "github": {
+        "owner": "orhun",
+        "repo": "batatui"
       }
     },
     {
