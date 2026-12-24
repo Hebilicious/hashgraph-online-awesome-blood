@@ -1,0 +1,119 @@
+/// `prs validate`: checks the list of every open pull request. The files of a pull request
+/// are fetched at its exact commit and read as text; nothing from it is checked out or run.
+namespace awesome_blood
+
+pub const REPORT_SCHEMA: str = "blood-open-pr-validation.v1"
+const MAX_FAULTS: u64 = 30
+const MAX_FAULT_CHARS: u64 = 500
+const MAX_CHANGED: u64 = 50
+
+/// What the check found for one pull request.
+pub struct PullResult {
+    pub number: u64,
+    pub author: str,
+    pub head_sha: str,
+    pub head_repository: str,
+    pub passed: bool,
+    pub reasons: Vec<str>,
+    pub changed: Vec<Entry>,
+}
+
+priv fn inspect(repository: str, pull: PullRequest, mut out: PullResult) needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    let base = content_file(repository, "README.md", pull.base_sha)?
+    let head = content_file(pull.head_repository, "README.md", pull.head_sha)?
+    let catalog = check_catalog(head)
+    for e in changed_entries(base, head) {
+        if out.changed.len() < MAX_CHANGED { out.changed.push(e.clone()) }
+    }
+    for i in catalog.issues {
+        if out.reasons.len() < MAX_FAULTS { out.reasons.push(plain_line(i.text(), MAX_FAULT_CHARS)) }
+    }
+    if catalog.issues.len() > MAX_FAULTS { out.reasons.push("plus ${catalog.issues.len() - MAX_FAULTS} additional validation issue(s)") }
+    if !catalog.issues.is_empty() { return }
+    let want = try { build_index(catalog.entries)? } catch { IndexRefused { why } => fail NoAnswer { why } }
+    try {
+        if content_file(pull.head_repository, "blood.json", pull.head_sha)? != want {
+            out.reasons.push("blood.json is not the deterministic index generated from the head README.md")
+        }
+    } catch {
+        NoAnswer { why } => out.reasons.push(plain_line("blood.json could not be inspected at the pull request head: $why", MAX_FAULT_CHARS)),
+    }
+    out.passed = out.reasons.is_empty()
+}
+
+pub fn validate_pull(repository: str, pull: PullRequest) -> PullResult needs { std.sys.Process, std.sys.Env } {
+    let out = PullResult { number: pull.number, author: pull.author.clone(), head_sha: pull.head_sha.clone(), head_repository: pull.head_repository.clone(), passed: false, reasons: [], changed: [] }
+    try { inspect(repository, pull, mut out)? } catch {
+        NoAnswer { why } => {
+            out.passed = false
+            out.changed = []
+            out.reasons = [plain_line("automation could not inspect this pull request: $why", MAX_FAULT_CHARS)]
+        },
+    }
+    out
+}
+
+priv fn state_of(r: PullResult) -> str { if r.passed { "success" } else { "failure" } }
+
+pub fn pulls_report(repository: str, at: str, results: Vec<PullResult>) -> str {
+    let rows: Vec<Json> = []
+    for r in results {
+        let reasons: Vec<Json> = []
+        for w in r.reasons { reasons.push(text(w)) }
+        let changed: Vec<Json> = []
+        for e in r.changed {
+            changed.push(Json.Object([("section", text(e.section)), ("name", text(e.name)), ("url", text(e.url)), ("line", Json.Int(e.line))]))
+        }
+        rows.push(Json.Object([
+            ("pr_number", Json.Int(r.number)),
+            ("author", text(r.author)),
+            ("head_sha", text(r.head_sha)),
+            ("head_repository", text(r.head_repository)),
+            ("state", text(state_of(r))),
+            ("failure_reasons", Json.List(reasons)),
+            ("changed_entries", Json.List(changed)),
+        ]))
+    }
+    render(Json.Object([
+        ("schema_version", text(REPORT_SCHEMA)),
+        ("generated_at", text(at)),
+        ("repository", text(repository)),
+        ("results", Json.List(rows)),
+    ]))
+}
+
+pub fn pulls_markdown(results: Vec<PullResult>) -> str {
+    let out = "# Blood contribution validation\n\n"
+    if results.is_empty() { out.push("No matching open pull requests were found.\n") }
+    for r in results {
+        out.push("- PR #${r.number}: **${state_of(r)}** (${r.changed.len()} added or materially changed entries)\n")
+        let shown: u64 = 0
+        for w in r.reasons {
+            if shown == 5 { break }
+            out.push("  - $w\n")
+            shown += 1
+        }
+    }
+    out
+}
+
+pub fn prs_validate(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Usage, Unread } {
+    let options = Options.parse(words, ["--repository", "--pr-number", "--output-json", "--output-markdown"], [])?
+    if !options.operands.is_empty() { fail Usage { why: "prs validate takes no plain arguments" } }
+    let .Some(json_path) = options.value("--output-json") else { fail Usage { why: "--output-json is needed" } }
+    let only = number_option(options)?
+    let repository = repository_option(options)?
+    if github_token().is_empty() { fail Unread { why: "GITHUB_TOKEN or GH_TOKEN is required" } }
+    let pulls = try { open_pulls(repository, only)? } catch { NoAnswer { why } => fail Unread { why: "could not list pull requests: $why" } }
+    let results: Vec<PullResult> = []
+    let passing: u64 = 0
+    for p in pulls {
+        let r = validate_pull(repository, p)
+        if r.passed { passing += 1 }
+        results.push(r)
+    }
+    write_report(json_path, pulls_report(repository, now_text(), results))?
+    if options.value("--output-markdown") is .Some(path) { write_report(path, pulls_markdown(results))? }
+    say("Validated ${results.len()} open pull request(s): $passing passing, ${results.len() - passing} failing.")
+    0
+}

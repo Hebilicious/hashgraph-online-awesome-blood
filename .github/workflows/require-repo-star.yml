@@ -79,3 +79,22 @@ jobs:
             gate_args+=(--author "$DISPATCH_AUTHOR")
           fi
           python3 scripts/require-repo-star.py "${gate_args[@]}"
+
+      # The Blood commands run next to the Python scripts until both have agreed on real
+      # pull requests. They decide nothing yet, so a fault here only shows as a warning.
+      - name: Build the Blood commands
+        id: tools
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/blood-tools
+
+      - name: Compare with the Blood command
+        if: always() && steps.tools.outcome == 'success'
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROGRAM: ${{ steps.tools.outputs.program }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          AUTHOR: ${{ github.event_name == 'watch' && github.event.sender.login || inputs.author }}
+          STAR_GATE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: '"$PROGRAM" stars check --dry-run --pr-number "$PR_NUMBER" --author "$AUTHOR"'

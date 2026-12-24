@@ -1,0 +1,108 @@
+/// `stars check`: sets the "Repository Star Requirement" status on open pull requests. A pull
+/// request passes when its author stars the repository, or when an app opened it.
+namespace awesome_blood
+
+/// The branch rules require this exact name.
+const STAR_CONTEXT: str = "Repository Star Requirement"
+const MAX_STAR_PAGES: u64 = 100
+
+/// Everyone who stars the repository, in lower case.
+priv fn stargazers(repository: str) -> Set<str> needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    let out: Set<str> = Set.new()
+    for item in github_list("/repos/$repository/stargazers", MAX_STAR_PAGES)? {
+        let user = value_at(item, "user")
+        let login = (if user is .Object { .. } { text_at(user, "login") } else { text_at(item, "login") }) ?? ""
+        if is_login(login) { out.insert(std.text.lower(login)) }
+    }
+    out
+}
+
+/// Looks for the repository in the public list of what one person stars.
+priv fn person_stars(repository: str, login: str) -> bool needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    if login.contains("[") { return false }
+    for item in github_list("/users/$login/starred?sort=created&direction=desc", MAX_STAR_PAGES)? {
+        if std.text.lower(text_at(item, "full_name") ?? "") == std.text.lower(repository) { return true }
+    }
+    false
+}
+
+priv fn publish_star(repository: str, pull: PullRequest, starred: bool, run_url: str, dry_run: bool) needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { NoAnswer, Unread } {
+    let (state, why) = if pull.is_automation() { ("success", "Automation account exempt from repository star requirement") }
+        else if starred { ("success", "Pull request author stars this repository") }
+        else { ("failure", "Author star is not visible to GitHub's API") }
+    let line = "$STAR_CONTEXT for PR #${pull.number}: $state"
+    if status_now(repository, pull.head_sha, STAR_CONTEXT)? == Option.Some(state.clone()) {
+        say("Unchanged $line")
+        return
+    }
+    if dry_run {
+        say("Dry run: would publish $line")
+        return
+    }
+    if !may_write(dry_run) { fail Unread { why: "use --dry-run locally or start the workflow to publish" } }
+    if !is_current(repository, pull.number, pull.head_sha)? { return }
+    set_status(repository, pull.head_sha, STAR_CONTEXT, state, why, run_url)?
+    say("Published $line")
+}
+
+pub fn stars_check(words: [str]) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Env } fails { Usage, Unread } {
+    let options = Options.parse(words, ["--repository", "--pr-number", "--author", "--run-url"], ["--dry-run"])?
+    if !options.operands.is_empty() { fail Usage { why: "stars check takes no plain arguments" } }
+    let only = number_option(options)?
+    let author = std.text.lower(options.value("--author") ?? "")
+    if !author.is_empty() && !is_login(author) { fail Usage { why: "--author must be a valid GitHub login" } }
+    let repository = repository_option(options)?
+    let run_url = options.value("--run-url") ?? env_text("STAR_GATE_RUN_URL")
+    let dry_run = options.has("--dry-run")
+    if github_token().is_empty() { fail Unread { why: "GITHUB_TOKEN or GH_TOKEN is required" } }
+    if !is_run_url(run_url) { fail Unread { why: "--run-url or STAR_GATE_RUN_URL must be a github.com workflow-run URL" } }
+
+    let pulls: Vec<PullRequest> = []
+    for p in try { open_pulls(repository, only)? } catch { NoAnswer { why } => fail Unread { why: "could not resolve pull requests: $why" } } {
+        if author.is_empty() || std.text.lower(p.author) == author { pulls.push(p.clone()) }
+    }
+    if pulls.is_empty() {
+        say("No matching open pull requests found.")
+        return 0
+    }
+
+    // The list of stargazers is read once, and only when a person opened one of them.
+    let listed: Option<Set<str>> = .None
+    let list_failed = false
+    let known: Map<str, bool> = Map.new()
+    let failures: u64 = 0
+    for p in pulls {
+        try {
+            let starred = false
+            if !p.is_automation() {
+                let login = std.text.lower(p.author)
+                if listed is .None && !list_failed {
+                    try {
+                        let found = stargazers(repository)?
+                        say("Loaded ${found.len()} visible repository stargazer entries")
+                        listed = .Some(found)
+                    } catch {
+                        NoAnswer { why } => {
+                            say("Repository stargazer list unavailable; trying the public list of each author: $why")
+                            list_failed = true
+                        },
+                    }
+                }
+                if listed is .Some(all) { starred = all.contains(login) }
+                else if (try known.get(login)) is .Ok(seen) { starred = seen }
+                else {
+                    starred = person_stars(repository, p.author)?
+                    known.insert(login, starred)
+                }
+            }
+            publish_star(repository, p, starred, run_url, dry_run)?
+        } catch {
+            NoAnswer { why } | Unread { why } => {
+                failures += 1
+                say_error("ERROR: could not update PR #${p.number}: $why")
+            },
+        }
+    }
+    if failures > 0 { fail Unread { why: "repository star gate failed for $failures pull request(s)" } }
+    0
+}

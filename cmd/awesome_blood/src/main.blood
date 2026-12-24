@@ -9,9 +9,17 @@ const USAGE: str = "usage: awesome_blood <command> [options]
                                               write or compare blood.json
   contribution validate [--base-ref REF] [--readme FILE] [--output-json FILE]
                                               check the list and show what changed
+  prs validate --output-json FILE [--output-markdown FILE] [--repository OWNER/NAME] [--pr-number N]
+                                              check the list of each open pull request
+  prs publish --report FILE [--repository OWNER/NAME] [--run-url URL] [--dry-run]
+                                              set the status and comment of each pull request
+  stars check [--repository OWNER/NAME] [--pr-number N] [--author LOGIN] [--run-url URL] [--dry-run]
+                                              set the star status of each pull request
+  links audit [--output-json FILE] [--output-markdown FILE] [--workers N] [README]
+                                              ask every address in the list for an answer
   manifest validate [--schema FILE] FILE...   check blood-resource.json files"
 
-priv fn run(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { Usage, Unread, blood_resource.SchemaRefused } {
+priv fn run(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Usage, Unread, blood_resource.SchemaRefused } {
     if words.len() == 1 && (words[0] == "--help" || words[0] == "-h") {
         say(USAGE)
         return 0
@@ -23,12 +31,17 @@ priv fn run(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Pr
         "catalog index" => catalog_index(rest)?,
         "contribution validate" => contribution_validate(rest)?,
         "manifest validate" => manifest_validate(rest)?,
+        "prs validate" => prs_validate(rest)?,
+        "prs publish" => prs_publish(rest)?,
+        "stars check" => stars_check(rest)?,
+        "links audit" => links_audit(rest)?,
         _ => fail Usage { why: "unknown command ${words[0]} ${words[1]}" },
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Host } {
-    try { run(std.os.args())? } catch {
+/// Runs one command. The exit code is 0 for success, 1 for a failed check and 2 for wrong words.
+pub fn answer(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    try { run(words)? } catch {
         Usage { why } => {
             say_error("ERROR: $why")
             say_error(USAGE)
@@ -44,3 +57,5 @@ pub fn main() -> u8 needs { std.sys.Host } {
         },
     }
 }
+
+pub fn main() -> u8 needs { std.sys.Host } { answer(std.os.args()) }
