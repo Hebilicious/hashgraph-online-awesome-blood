@@ -81,11 +81,11 @@ The README is the human-readable source catalog. `blood.json` is the generated m
 
 ## Command-Line Tools
 
-- [bawk](https://blood-lang.org/bawk) - POSIX awk-compatible implementation with official parity results, installers, checksums, and documented limits.
-- [bdu](https://blood-lang.org/bdu) - Disk-usage analyzer with installers, checksums, benchmark claims, and platform-support notes.
-- [bfd](https://blood-lang.org/bfd) - fd-compatible file finder with official parity checks, installers, checksums, and documented limits.
-- [bgrep](https://blood-lang.org/bgrep) - ripgrep-compatible code searcher with official parity checks, installers, checksums, and documented limits.
-- [bjq](https://blood-lang.org/bjq) - Streaming jq-compatible JSON processor with official parity checks, installers, checksums, and documented limits.
+- [bawk](https://github.com/anomalyco/blood/blob/dev/apps/bawk2/README.md) - POSIX awk interpreter written in Blood, with source, build steps, and tests.
+- [bdu](https://github.com/anomalyco/blood/blob/dev/apps/bdu/README.md) - Interactive and scriptable disk-usage analyzer with install options, a flag reference, and ncdu import and export.
+- [bfd](https://github.com/anomalyco/blood/blob/dev/apps/bfd/README.md) - fd-compatible file finder with build steps, a flag reference, and documented differences from fd.
+- [bgrep](https://github.com/anomalyco/blood/blob/dev/apps/bgrep/README.md) - ripgrep-compatible code searcher with install options, a flag reference, and documented limits.
+- [bjq](https://github.com/anomalyco/blood/blob/dev/apps/bjq/README.md) - jq-compatible JSON processor with documented limits, differences from jq, and conformance and benchmark commands.
 
 ## Examples & Demos
 
