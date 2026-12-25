@@ -9,7 +9,7 @@
 <p align="center">A curated list of guides, packages, tools, and examples for the Blood programming language.</p>
 
 <p align="center">
-  <a href="https://hol.org/blood-lang">
+  <a href="https://hol.org/blood-lang?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=blood&amp;utm_content=banner">
     <img src="assets/awesome-blood-hol.png" alt="Awesome Blood by HOL" width="960">
   </a>
 </p>
@@ -17,7 +17,7 @@
 <p align="center">
   <a href="#contributing"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache 2.0"></a>
-  <a href="https://hol.org/blood-lang"><img src="https://img.shields.io/badge/Browse-Registry-green" alt="Browse the HOL Blood registry"></a>
+  <a href="https://hol.org/blood-lang?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=blood&amp;utm_content=badge"><img src="https://img.shields.io/badge/Browse-Registry-green" alt="Browse the HOL Blood registry"></a>
   <a href="https://github.com/hashgraph-online/awesome-blood/actions/workflows/catalog-quality.yml"><img src="https://github.com/hashgraph-online/awesome-blood/actions/workflows/catalog-quality.yml/badge.svg?branch=main" alt="Catalog quality status"></a>
   <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/Canonical-anomalyco%2Fblood-dc1f3a" alt="Canonical Blood repository"></a>
   <a href="https://github.com/sponsors/hashgraph-online"><img src="https://img.shields.io/badge/Sponsor%20HOL-GitHub%20Sponsors-ea4aaa" alt="Sponsor HOL on GitHub"></a>
@@ -28,11 +28,13 @@
 </p>
 
 <p align="center">
-  <a href="https://hol.org/blood-lang"><strong>Search the registry on HOL</strong></a>
+  <a href="https://hol.org/blood-lang?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=blood&amp;utm_content=search"><strong>Search the registry on HOL</strong></a>
   &nbsp;·&nbsp;
   <a href="#start-here">Start here</a>
   &nbsp;·&nbsp;
   <a href="#contributing">Add a resource</a>
+  &nbsp;·&nbsp;
+  <a href="https://hol.org/blood-lang/claim?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=blood&amp;utm_content=claim_quick_link">Claim your listing</a>
 </p>
 
 > [!WARNING]
@@ -52,6 +54,8 @@
 - [Community](#community)
 - [Articles & Media](#articles--media)
 - [Registry & Catalog Data](#registry--catalog-data)
+- [Claim Your Listing](#claim-your-listing)
+- [Scans and Scores](#scans-and-scores)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -149,33 +153,48 @@ Independent articles are context, not canonical documentation. Prefer the offici
 
 | Where | What it is for |
 | --- | --- |
-| [HOL Blood registry](https://hol.org/blood-lang) | Search and filter Blood resources in the browser. |
+| [HOL Blood registry](https://hol.org/blood-lang?utm_source=github&utm_medium=readme&utm_campaign=blood&utm_content=catalog_data) | Search and filter Blood resources in the browser. |
 | This README | The human-readable source catalog. Edit entries here. |
 | [`blood.json`](blood.json) | The generated machine-readable index for registry and automation consumers. |
 | [`blood-resource.json` manifest](docs/resource-manifest.md) | Reusable metadata that resource authors can publish in their own repositories. |
 
-HOL reviews what it imports, so a new entry in this list does not appear in the registry automatically. A listing in either place is not a security audit or an endorsement of production readiness.
+A new entry shows up in the HOL registry within a few minutes of its merge. A listing in either place is not a security audit or an endorsement of production readiness.
 
-### Claim your listing
+## Claim Your Listing
 
-If you maintain a listed project, you can claim its page on HOL:
+If you maintain a listed project, you can claim its page on HOL. It is free.
 
-1. Open your project in the [HOL Blood registry](https://hol.org/blood-lang) and choose to claim it.
-2. Connect GitHub so HOL can check your access to the repository. Admins and maintainers are verified at once. People with write access or merged pull requests go to a manual review.
-3. Manage it from [your Blood projects](https://hol.org/guard/blood): add images and editors, launch it, write a post and see visitor numbers.
+1. Open the [claim page](https://hol.org/blood-lang/claim?utm_source=github&utm_medium=readme&utm_campaign=blood&utm_content=claim_section) and enter your repository.
+2. Sign in with GitHub so HOL can check your access. Admins and maintainers are verified at once. People with write access or merged pull requests go to a manual review.
+3. Manage it from [your Blood projects](https://hol.org/guard/blood?utm_source=github&utm_medium=readme&utm_campaign=blood&utm_content=claim_section): add images and editors, launch it, write a post and see visitor numbers.
 
-When a pull request that adds a project is merged, a comment on it links straight to the claim page, so you do not have to wait for the next registry import.
+After a pull request that adds a project is merged, a comment on it links straight to the claim page.
 
 A claim shows who maintains the project. It is not a review of the code, and an unclaimed listing is never marked down. Do not add claims to `blood-resource.json` or `blood.json`.
+
+## Scans and Scores
+
+HOL scans the GitHub projects on this list every night with [`blood-scanner`](https://github.com/hashgraph-online/blood-scanner), which reads the files and never runs them. Each result has a score from 0 to 100, a grade and the list of findings. It covers one commit and describes what the scanner can see, so a high score is not proof that a project is safe.
+
+**Add the badge.** The trust page of your project has a badge ready to copy. It follows the newest scan and looks like this, where `YOUR-LISTING` is the last part of your listing's address:
+
+```markdown
+[![HOL Blood scan](https://img.shields.io/endpoint?url=https%3A%2F%2Fhol.org%2Fapi%2Fregistry%2Fbadges%2Fblood%2FYOUR-LISTING)](https://hol.org/registry/blood-lang/YOUR-LISTING/trust)
+```
+
+**Scan your own pull requests.** Copy the [workflow template](https://github.com/hashgraph-online/blood-scanner/blob/main/docs/templates/blood-scan.yml) to `.github/workflows/blood-scan.yml` in your repository. It needs no secret and only read access. It is optional for a listing.
+
+The [scanner guide](SCANNER_GUIDE.md) explains the score, how to run the same scan on your computer and how to fix common findings.
 
 ## Contributing
 
 Contributions are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request. In short:
 
-1. Add one authoritative resource per line, using its canonical HTTPS link.
-2. Keep the description concise and factual, and preserve alphabetical order within the section.
-3. Validate your change offline with the checks in the contributing guide.
-4. Star this repository. Every pull request author must do this before merge.
+1. Add one line to the right section of this README, in alphabetical order: `- [Name](https://address) - One factual sentence.`
+2. Open a pull request that changes only `README.md`. The checks run there and say what to fix.
+3. Star this repository. Every pull request author must do this before merge.
+
+Working with a coding agent? Point it at the [`list-my-project` skill](.agents/skills/list-my-project/SKILL.md).
 
 Authors with a public `blood-resource.json` manifest can link it in the pull request as additional machine-readable metadata.
 
