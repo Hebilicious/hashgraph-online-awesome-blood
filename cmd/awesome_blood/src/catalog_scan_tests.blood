@@ -2,6 +2,7 @@
 namespace awesome_blood
 
 const INDEX: str = "{\"resources\":[{\"url\":\"https://github.com/example/one\"},{\"url\":\"https://github.com/example/one/tree/main/pkg\"},{\"url\":\"https://example.org/x\"}]}"
+const OFFICIAL: str = "{\"resources\":[{\"url\":\"https://github.com/anomalyco/blood\"}]}"
 const RUN_TOKEN: str = "run-token"
 const LISTING: str = "package.blood\npkg/a/package.blood\n\"pkg/\\303\\251/package.blood\"\npkg/a b/package.blood\n../up/package.blood\nlib/notpackage.blood\n"
 
@@ -17,6 +18,7 @@ layer FakeCatalog(how: str): std.sys.Process {
             if line.contains(" clone ") { "" } else if line.contains("ls-files") { LISTING.clone() } else { "$COMMIT\n" }
         } else if cmd.program == "/scanner" {
             if vars.contains(RUN_TOKEN) { return no }
+            if how == "official" && line.ends_with("--package-path pkg/a --profile first-party") { return std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stdout: scanner_report().replace("\"profile\":\"default\"", "\"profile\":\"first-party\""), stderr: "" } }
             if how == "large" && line.contains("--package-path pkg/a") { std.text.repeat("x", 2_000_000) }
             else if line.starts_with("scan /work/project-1/pkg/a --format json") && line.ends_with("--package-path pkg/a") { scanner_report() }
             else if line.starts_with("scan /work/project-1 --format json") && !line.contains("--package-path") { scanner_report() }
@@ -40,7 +42,7 @@ layer FakeCatalog(how: str): std.sys.Process {
 /// Scans the list, lets `change` alter the scan list, then sends the reports.
 fn sweep(how: str, change: (str, str)) -> (u8, u8, str) {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Env.Test, FakeCatalog(how.clone()) } {
-        try { std.sys.write_text("blood.json", INDEX)? } catch { _ => return (99, 99, "no file") }
+        try { std.sys.write_text("blood.json", if how.starts_with("official") { OFFICIAL.clone() } else { INDEX.clone() })? } catch { _ => return (99, 99, "no file") }
         let scanned = answer(["catalog", "scan", "--scanner", "/scanner", "--work-dir", "/work", "--output-dir", "/out", "--tool-commit", COMMIT.clone()])
         let list = try { std.sys.Fs.read_text("/out/scans.json")? } catch { _ => "" }
         let _w = try std.sys.write_text("/out/scans.json", std.text.replace(list, change.0, change.1))
@@ -102,4 +104,15 @@ test "projects are not scanned where a token is set" {
 
 test "a digest is written in lower-case hexadecimal" {
     assert sha256_text("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}
+
+test "official packages are scanned with the first-party profile" {
+    let (scanned, reported, said) = sweep("official", ("", ""))
+    assert scanned == 0 && reported == 0 && said.contains("2 of 2 folder(s) scanned.")
+    assert said.contains("\"profile\":\"first-party\"")
+    // The scanner refuses the profile for an example outside the workspace. It is scanned as usual.
+    let (_, _, plain) = sweep("official-example", ("", ""))
+    assert plain.contains("2 of 2 folder(s) scanned.") && plain.contains("\"profile\":\"default\"")
+    let (_, _, other) = sweep("", ("", ""))
+    assert !other.contains("first-party")
 }
