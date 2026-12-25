@@ -1,0 +1,30 @@
+name: Install the released scanner
+description: >-
+  Downloads the blood-scanner release named in scanner-release.json, a copy of the scanner's
+  own file of that name, and checks its digest. update-scanner.yml keeps the copy current.
+
+outputs:
+  program:
+    description: Path of the scanner.
+    value: ${{ steps.install.outputs.program }}
+  commit:
+    description: Commit the scanner was built from.
+    value: ${{ steps.install.outputs.commit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Download and check the scanner
+      id: install
+      shell: bash
+      env:
+        PIN: ${{ github.action_path }}/scanner-release.json
+        RELEASES: https://github.com/hashgraph-online/blood-scanner/releases/download
+      run: |
+        set -euo pipefail
+        file="$RUNNER_TEMP/blood-scanner"
+        url="$RELEASES/v$(jq -er .version "$PIN")/$(jq -er '.files["Linux-X64"].name' "$PIN")"
+        curl --proto '=https' -fsSL --retry 3 -o "$file" "$url"
+        echo "$(jq -er '.files["Linux-X64"].sha256' "$PIN")  $file" | sha256sum -c -
+        chmod +x "$file"
+        printf 'program=%s\ncommit=%s\n' "$file" "$(jq -er .commit "$PIN")" >> "$GITHUB_OUTPUT"

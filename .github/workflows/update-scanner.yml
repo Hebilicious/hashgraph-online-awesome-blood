@@ -1,0 +1,150 @@
+name: Update the scanner
+
+# Follows the newest blood-scanner release, so the pin in .github/actions/blood-scanner never
+# needs an edit by hand.
+#
+#   try    has a read-only token; it checks that GitHub built the new file from the commit it
+#          names, then reads every listed project with it
+#   merge  never sees a project; it opens the pull request and merges it once the repository's
+#          own required check has passed
+
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-scanner
+  cancel-in-progress: false
+
+env:
+  PIN: .github/actions/blood-scanner/scanner-release.json
+
+jobs:
+  try:
+    name: Try the newest scanner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.newest.outputs.version }}
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Look for a newer release
+        id: newest
+        run: |
+          set -euo pipefail
+          curl --proto '=https' -fsSL --retry 3 -o "$RUNNER_TEMP/newest.json" https://raw.githubusercontent.com/hashgraph-online/blood-scanner/main/scanner-release.json
+          new=$(jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' "$RUNNER_TEMP/newest.json")
+          old=$(jq -er .version "$PIN")
+          echo "pinned $old, newest $new"
+          if [ "$new" = "$old" ] || [ "$(printf '%s\n' "$old" "$new" | sort -V | tail -n 1)" = "$old" ]; then exit 0; fi
+          cp "$RUNNER_TEMP/newest.json" "$PIN"
+          echo "version=$new" >> "$GITHUB_OUTPUT"
+
+      - name: Install it
+        id: scanner
+        if: steps.newest.outputs.version != ''
+        uses: ./.github/actions/blood-scanner
+
+      - name: GitHub built it from the commit it names
+        if: steps.newest.outputs.version != ''
+        env:
+          COMMIT: ${{ steps.scanner.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          SCANNER: ${{ steps.scanner.outputs.program }}
+        run: |
+          gh attestation verify "$SCANNER" --repo hashgraph-online/blood-scanner --source-digest "$COMMIT" \
+            --signer-workflow hashgraph-online/blood-scanner/.github/workflows/release.yml --deny-self-hosted-runners
+
+      - name: Build the list's tools
+        id: tools
+        if: steps.newest.outputs.version != ''
+        uses: ./.github/actions/blood-tools
+
+      - name: Every listed project still gets a report
+        if: steps.newest.outputs.version != ''
+        env:
+          COMMIT: ${{ steps.scanner.outputs.commit }}
+          PROGRAM: ${{ steps.tools.outputs.program }}
+          SCANNER: ${{ steps.scanner.outputs.program }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/projects"
+          "$PROGRAM" catalog scan --scanner "$SCANNER" --tool-commit "$COMMIT" \
+            --work-dir "$RUNNER_TEMP/projects" --output-dir "$RUNNER_TEMP/reports"
+          jq -e 'all(.scans[]; .state != "not-scanned")' "$RUNNER_TEMP/reports/scans.json"
+
+      - name: Keep the new pin
+        if: steps.newest.outputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scanner-release
+          path: ${{ env.PIN }}
+          include-hidden-files: true
+          retention-days: 7
+
+  merge:
+    name: Pin it
+    needs: try
+    if: needs.try.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+      statuses: read
+    env:
+      BRANCH: automation/blood-scanner-${{ needs.try.outputs.version }}
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      TITLE: "chore(scan): use blood-scanner ${{ needs.try.outputs.version }}"
+    steps:
+      - name: Download the new pin
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scanner-release
+          path: new
+
+      # A run that stopped halfway leaves its branch behind. Start it again from main.
+      - name: Commit it to a branch
+        run: |
+          set -euo pipefail
+          main=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$BRANCH" 2>/dev/null || true
+          gh api "repos/$GH_REPO/git/refs" -f "ref=refs/heads/$BRANCH" -f "sha=$main" --jq .ref
+          gh api -X PUT "repos/$GH_REPO/contents/$PIN" -f "branch=$BRANCH" -f "message=$TITLE" -f "content=$(base64 -w 0 new/scanner-release.json)" \
+            -f "sha=$(gh api "repos/$GH_REPO/contents/$PIN?ref=$BRANCH" --jq .sha)" --jq '"HEAD_SHA=" + .commit.sha' >> "$GITHUB_ENV"
+
+      - name: Open the pull request
+        env:
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          body="Moves the pinned scanner to its newest release. [This run]($RUN) checked who built the file and read every listed project with it."
+          url=$(gh pr create --base main --head "$BRANCH" --title "$TITLE" --body "$body")
+          echo "PR=${url##*/}" >> "$GITHUB_ENV"
+
+      # A pull request opened with this token starts no workflow, so the required check is asked for.
+      - name: Merge it once the required check has passed
+        run: |
+          set -euo pipefail
+          gh workflow run require-repo-star.yml -f "pr_number=$PR"
+          for _ in $(seq 60); do
+            state=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/status" --jq '[.statuses[] | select(.context == "Repository Star Requirement")][0].state')
+            if [ "$state" = success ]; then break; fi
+            sleep 10
+          done
+          gh pr merge "$PR" --squash --delete-branch --match-head-commit "$HEAD_SHA" --subject "$TITLE (#$PR)" --body ""
+
+      - name: Scan the list with it now
+        run: gh workflow run scan-catalog.yml
