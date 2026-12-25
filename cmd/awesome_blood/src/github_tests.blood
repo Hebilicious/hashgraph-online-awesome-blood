@@ -46,6 +46,10 @@ layer FakeGitHub(how: str): std.sys.Process {
             "{}"
         } else if path.starts_with("/repos/owner/list/pulls?state=open") {
             if has(how, "bot") { "[${pull_json(7, "helper[bot]", "Bot", HEAD)}]" } else { "[${pull_json(7, "Person", "User", HEAD)}]" }
+        } else if path.starts_with("/repos/owner/list/pulls/7/files") {
+            if has(how, "readme-only") { "[{\"filename\":\"README.md\"}]" }
+            else if has(how, "renamed") { "[{\"filename\":\"old.json\",\"previous_filename\":\"blood.json\"}]" }
+            else { "[{\"filename\":\"README.md\"},{\"filename\":\"blood.json\"}]" }
         } else if path == "/repos/owner/list/pulls/7" {
             if has(how, "down") { return bad }
             if has(how, "closed") { "{\"number\":7,\"state\":\"closed\"}" }
@@ -135,12 +139,15 @@ test "a file is read at one exact commit and the token stays hidden" {
     }
 }
 
-test "a pull request passes only with a valid list and its own index" {
+test "a pull request needs a valid list and may leave the index alone" {
     let good = checked("")
     assert good.passed && good.reasons.is_empty()
     assert good.changed.len() == 1 && good.changed[0].name == "Beta"
     let stale = checked("stale")
-    assert !stale.passed && stale.reasons.len() == 1 && stale.reasons[0].contains("blood.json is not")
+    assert !stale.passed && stale.reasons.len() == 1 && stale.reasons[0].contains("Undo your change to blood.json")
+    // The index at its commit is an older one, and the pull request did not touch it.
+    assert checked("stale readme-only").passed
+    assert !checked("stale renamed").passed
     let broken = checked("broken")
     assert !broken.passed && !broken.reasons.is_empty()
 }
@@ -149,7 +156,7 @@ test "the report and its summary show each result" {
     let results: Vec<PullResult> = [checked("stale")]
     let read = read_verdicts(pulls_report("owner/list", "2026-01-01T00:00:00Z", results))?
     assert read.len() == 1 && !read[0].passed && read[0].entries == 1 && read[0].number == 7
-    assert pulls_markdown(results).contains("blood.json is not")
+    assert pulls_markdown(results).contains("Undo your change to blood.json")
     let none: Vec<PullResult> = []
     assert !pulls_markdown(none).is_empty()
 }

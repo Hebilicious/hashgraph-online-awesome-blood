@@ -18,6 +18,15 @@ pub struct PullResult {
     pub changed: Vec<Entry>,
 }
 
+/// GitHub lists the files a pull request changes from the point where it left the base branch,
+/// so an old pull request is not blamed for a newer index.
+priv fn changes_index(repository: str, number: u64) -> bool needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
+    for file in github_list("/repos/$repository/pulls/$number/files", 30)? {
+        if text_at(file, "filename") == Option.Some("blood.json") || text_at(file, "previous_filename") == Option.Some("blood.json") { return true }
+    }
+    false
+}
+
 priv fn inspect(repository: str, pull: PullRequest, mut out: PullResult) needs { std.sys.Process, std.sys.Env } fails { NoAnswer } {
     let base = content_file(repository, "README.md", pull.base_sha)?
     let head = content_file(pull.head_repository, "README.md", pull.head_sha)?
@@ -31,12 +40,15 @@ priv fn inspect(repository: str, pull: PullRequest, mut out: PullResult) needs {
     if catalog.issues.len() > MAX_FAULTS { out.reasons.push("plus ${catalog.issues.len() - MAX_FAULTS} additional validation issue(s)") }
     if !catalog.issues.is_empty() { return }
     let want = try { build_index(catalog.entries)? } catch { IndexRefused { why } => fail NoAnswer { why } }
-    try {
-        if content_file(pull.head_repository, "blood.json", pull.head_sha)? != want {
-            out.reasons.push("blood.json is not the deterministic index generated from the head README.md")
+    // Only README.md is asked for. A pull request that also changes the index must have it right.
+    if changes_index(repository, pull.number)? {
+        try {
+            if content_file(pull.head_repository, "blood.json", pull.head_sha)? != want {
+                out.reasons.push("blood.json was changed and does not match README.md. Undo your change to blood.json; it is rebuilt from README.md after the merge")
+            }
+        } catch {
+            NoAnswer { why } => out.reasons.push(plain_line("blood.json could not be inspected at the pull request head: $why", MAX_FAULT_CHARS)),
         }
-    } catch {
-        NoAnswer { why } => out.reasons.push(plain_line("blood.json could not be inspected at the pull request head: $why", MAX_FAULT_CHARS)),
     }
     out.passed = out.reasons.is_empty()
 }

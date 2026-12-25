@@ -116,16 +116,15 @@ Run the checks before opening a pull request:
 ```bash
 ./dist/awesome_blood catalog check README.md
 ./dist/awesome_blood contribution validate --base-ref origin/main
-./dist/awesome_blood catalog index --check
 ./dist/awesome_blood manifest validate examples/blood-resource.example.json
 ```
 
 These checks are offline. `contribution validate` reads the base README from your local Git history. In a fresh clone, fetch the base branch first.
 
-`README.md` is the source catalog. Write the machine-readable index again after changing it and include the `blood.json` diff in the same pull request:
+`README.md` is the source catalog and the only file an entry needs. `blood.json` is made from it and is rebuilt a few minutes after the merge, so leave that file alone. A pull request that already contains a rebuilt `blood.json` still passes. If the two do not match, undo your change to `blood.json`:
 
 ```bash
-./dist/awesome_blood catalog index
+git checkout origin/main -- blood.json
 ```
 
 If you changed a tool, also run:
