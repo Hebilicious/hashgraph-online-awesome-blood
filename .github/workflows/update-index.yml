@@ -1,0 +1,130 @@
+name: Update the index
+
+# Rebuilds blood.json from README.md after a merge, so nobody has to edit it by hand.
+#
+#   build  has a read-only token; it writes the index with the list's own tools
+#   merge  runs none of them; it opens one pull request and merges it once the repository's
+#          own required check has passed
+#
+# One run at a time. When README.md changes on main during a run, that run stops and the next
+# one, which is already waiting, does the work for both.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - README.md
+      - blood.json
+      - cmd/awesome_blood/src/catalog.blood
+      - cmd/awesome_blood/src/index.blood
+      - .github/workflows/update-index.yml
+  # Catches a run that GitHub dropped.
+  schedule:
+    - cron: "49 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-index
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the index
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.index.outputs.changed }}
+      readme: ${{ steps.index.outputs.readme }}
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Build the list's tools
+        id: tools
+        uses: ./.github/actions/blood-tools
+
+      - name: Write the index
+        id: index
+        env:
+          PROGRAM: ${{ steps.tools.outputs.program }}
+        run: |
+          set -euo pipefail
+          "$PROGRAM" catalog index
+          echo "readme=$(git rev-parse HEAD:README.md)" >> "$GITHUB_OUTPUT"
+          if git diff --quiet -- blood.json; then exit 0; fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the new index
+        if: steps.index.outputs.changed != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: index
+          path: blood.json
+          retention-days: 7
+
+  merge:
+    name: Merge it
+    needs: build
+    if: needs.build.outputs.changed != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+      statuses: read
+    env:
+      BRANCH: automation/blood-index
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      README: ${{ needs.build.outputs.readme }}
+      TITLE: "chore(catalog): update blood.json"
+    steps:
+      - name: Download the new index
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: index
+          path: new
+
+      # A run that stopped halfway leaves its branch behind. Start it again from main.
+      - name: Commit it to a branch
+        run: |
+          set -euo pipefail
+          main=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          if [ "$(gh api "repos/$GH_REPO/contents/README.md?ref=$main" --jq .sha)" != "$README" ]; then echo "main moved on"; exit 0; fi
+          gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$BRANCH" 2>/dev/null || true
+          gh api "repos/$GH_REPO/git/refs" -f "ref=refs/heads/$BRANCH" -f "sha=$main" --jq .ref
+          gh api -X PUT "repos/$GH_REPO/contents/blood.json" -f "branch=$BRANCH" -f "message=$TITLE" -f "content=$(base64 -w 0 new/blood.json)" \
+            -f "sha=$(gh api "repos/$GH_REPO/contents/blood.json?ref=$BRANCH" --jq .sha)" --jq '"HEAD_SHA=" + .commit.sha' >> "$GITHUB_ENV"
+
+      - name: Open the pull request
+        if: env.HEAD_SHA != ''
+        env:
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          url=$(gh pr create --base main --head "$BRANCH" --title "$TITLE" --body "Rebuilds the index from README.md. [This run]($RUN) wrote it.")
+          echo "PR=${url##*/}" >> "$GITHUB_ENV"
+
+      # A pull request opened with this token starts no workflow, so the required check is asked for.
+      - name: Merge it once the required check has passed
+        if: env.HEAD_SHA != ''
+        run: |
+          set -euo pipefail
+          gh workflow run require-repo-star.yml -f "pr_number=$PR"
+          for _ in $(seq 60); do
+            state=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/status" --jq '[.statuses[] | select(.context == "Repository Star Requirement")][0].state')
+            if [ "$state" = success ]; then break; fi
+            sleep 10
+          done
+          if [ "$(gh api "repos/$GH_REPO/contents/README.md" --jq .sha)" != "$README" ]; then gh pr close "$PR" --delete-branch; exit 0; fi
+          gh pr merge "$PR" --squash --delete-branch --match-head-commit "$HEAD_SHA" --subject "$TITLE (#$PR)" --body ""
+          gh workflow run scan-catalog.yml

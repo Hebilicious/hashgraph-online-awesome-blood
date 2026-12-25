@@ -113,6 +113,9 @@ test "each job that can write has only the rights it needs" {
         // The job that tries a new scanner on projects can write nothing.
         assert rights("update-scanner.yml", "try")? == "contents=read"
         assert rights("update-scanner.yml", "merge")? == "actions=write contents=write pull-requests=write statuses=read"
+        // The job that builds the index can write nothing, and the one that can write builds nothing.
+        assert rights("update-index.yml", "build")? == "contents=read"
+        assert rights("update-index.yml", "merge")? == "actions=write contents=write pull-requests=write statuses=read"
         assert rights("require-repo-star.yml", "publish")? == "contents=write pull-requests=read statuses=write"
     }
     let names: Vec<str> = []
@@ -126,7 +129,7 @@ test "each job that can write has only the rights it needs" {
             }
         }
     }
-    assert std.text.join(names, " ") == "audit-links.yml catalog-quality.yml claim-notice.yml contribution-gate.yml require-repo-star.yml scan-catalog.yml scan-contributions.yml update-scanner.yml"
+    assert std.text.join(names, " ") == "audit-links.yml catalog-quality.yml claim-notice.yml contribution-gate.yml require-repo-star.yml scan-catalog.yml scan-contributions.yml update-index.yml update-scanner.yml"
 }
 
 test "GitHub settings files are read" {

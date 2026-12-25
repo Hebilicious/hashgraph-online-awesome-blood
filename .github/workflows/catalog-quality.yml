@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           "$PROGRAM" catalog check README.md
-          "$PROGRAM" catalog index --check
+          "$PROGRAM" catalog index --output "$RUNNER_TEMP/blood.json"
           "$PROGRAM" manifest validate examples/blood-resource.example.json
 
       - name: Validate changed catalog entries
