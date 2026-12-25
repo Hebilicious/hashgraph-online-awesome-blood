@@ -6,7 +6,7 @@ name: Scan contributed Blood projects
 #
 #   list     reads the open pull requests and writes down which projects they add
 #   scan     has no token and no secret; it clones those projects and reads them as text
-#            with a released scanner whose digest is pinned below
+#            with a released scanner whose digest is pinned in .github/actions/blood-scanner
 #   publish  never sees a project; it checks the scan report field by field first
 #
 # The scan is advice for reviewers. It does not decide whether a project is listed.
@@ -89,20 +89,18 @@ jobs:
           path: ${{ runner.temp }}/list
 
       - name: Install the released scanner
-        env:
-          SCANNER_URL: https://github.com/hashgraph-online/blood-scanner/releases/download/v0.2.1/blood-scanner-linux-x86_64
-          SCANNER_SHA256: "c17b3c9670c4e1f71e7066bc74beff8e64fdc604ac393a75ec933cf018fe4aec"
-        run: |
-          curl --proto '=https' -fsSL --retry 3 -o "$RUNNER_TEMP/blood-scanner" "$SCANNER_URL"
-          echo "$SCANNER_SHA256  $RUNNER_TEMP/blood-scanner" | sha256sum -c -
-          chmod +x "$RUNNER_TEMP/blood-scanner"
-          mkdir "$RUNNER_TEMP/projects"
+        id: scanner
+        uses: ./.github/actions/blood-scanner
+
+      - name: Make a folder for the projects
+        run: mkdir "$RUNNER_TEMP/projects"
 
       - name: Scan each project as text
         env:
           PROGRAM: ${{ steps.tools.outputs.program }}
+          SCANNER: ${{ steps.scanner.outputs.program }}
         run: |
-          "$PROGRAM" projects scan --pulls "$RUNNER_TEMP/list/pulls.json" --scanner "$RUNNER_TEMP/blood-scanner" \
+          "$PROGRAM" projects scan --pulls "$RUNNER_TEMP/list/pulls.json" --scanner "$SCANNER" \
             --work-dir "$RUNNER_TEMP/projects" --output-json "$RUNNER_TEMP/scans.json"
 
       - name: Upload the results
