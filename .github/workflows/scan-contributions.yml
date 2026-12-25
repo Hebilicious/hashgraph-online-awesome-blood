@@ -17,17 +17,20 @@ on:
       - opened
       - synchronize
       - reopened
+  schedule:
+    # Each day every open pull request is scanned again, so a fix in a project shows up.
+    - cron: "47 6 * * *"
   workflow_dispatch:
     inputs:
       pr_number:
-        description: "Open PR number to scan"
-        required: true
+        description: "Optional open PR number to scan; omit to scan every open PR"
+        required: false
         type: string
 
 permissions: {}
 
 concurrency:
-  group: blood-project-scan-${{ github.event.pull_request.number || inputs.pr_number }}
+  group: blood-project-scan-${{ github.event.pull_request.number || inputs.pr_number || 'all' }}
   cancel-in-progress: true
 
 jobs:

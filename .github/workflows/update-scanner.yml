@@ -1,7 +1,7 @@
 name: Update the scanner
 
-# Follows the newest blood-scanner release, so the pin in .github/actions/blood-scanner never
-# needs an edit by hand.
+# Follows the newest blood-scanner release, so the pin in .github/actions/blood-scanner, and
+# the workflow there that projects can copy, never need an edit by hand.
 #
 #   try    has a read-only token; it checks that GitHub built the new file from the commit it
 #          names, then reads every listed project with it
@@ -21,6 +21,7 @@ concurrency:
 
 env:
   PIN: .github/actions/blood-scanner/scanner-release.json
+  WORKFLOW: .github/actions/blood-scanner/blood-scan.yml
 
 jobs:
   try:
@@ -38,8 +39,11 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
+      # The Action is tagged after the scanner. Until that tag is there, the next run tries again.
       - name: Look for a newer release
         id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           curl --proto '=https' -fsSL --retry 3 -o "$RUNNER_TEMP/newest.json" https://raw.githubusercontent.com/hashgraph-online/blood-scanner/main/scanner-release.json
@@ -47,7 +51,10 @@ jobs:
           old=$(jq -er .version "$PIN")
           echo "pinned $old, newest $new"
           if [ "$new" = "$old" ] || [ "$(printf '%s\n' "$old" "$new" | sort -V | tail -n 1)" = "$old" ]; then exit 0; fi
+          action=$(gh api "repos/hashgraph-online/blood-scanner/commits/action-v$new" --jq .sha) || exit 0
           cp "$RUNNER_TEMP/newest.json" "$PIN"
+          sed -i -E "s|(blood-scanner@)[0-9a-f]{40} # action-v.*|\1$action # action-v$new|" "$WORKFLOW"
+          grep -q "blood-scanner@$action # action-v$new$" "$WORKFLOW"
           echo "version=$new" >> "$GITHUB_OUTPUT"
 
       - name: Install it
@@ -88,7 +95,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scanner-release
-          path: ${{ env.PIN }}
+          path: |
+            ${{ env.PIN }}
+            ${{ env.WORKFLOW }}
           include-hidden-files: true
           retention-days: 7
 
@@ -122,8 +131,11 @@ jobs:
           main=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
           gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$BRANCH" 2>/dev/null || true
           gh api "repos/$GH_REPO/git/refs" -f "ref=refs/heads/$BRANCH" -f "sha=$main" --jq .ref
-          gh api -X PUT "repos/$GH_REPO/contents/$PIN" -f "branch=$BRANCH" -f "message=$TITLE" -f "content=$(base64 -w 0 new/scanner-release.json)" \
-            -f "sha=$(gh api "repos/$GH_REPO/contents/$PIN?ref=$BRANCH" --jq .sha)" --jq '"HEAD_SHA=" + .commit.sha' >> "$GITHUB_ENV"
+          for file in "$WORKFLOW" "$PIN"; do
+            head=$(gh api -X PUT "repos/$GH_REPO/contents/$file" -f "branch=$BRANCH" -f "message=$TITLE" -f "content=$(base64 -w 0 "new/${file##*/}")" \
+              -f "sha=$(gh api "repos/$GH_REPO/contents/$file?ref=$BRANCH" --jq .sha)" --jq .commit.sha)
+          done
+          echo "HEAD_SHA=$head" >> "$GITHUB_ENV"
 
       - name: Open the pull request
         env:
@@ -146,5 +158,7 @@ jobs:
           done
           gh pr merge "$PR" --squash --delete-branch --match-head-commit "$HEAD_SHA" --subject "$TITLE (#$PR)" --body ""
 
-      - name: Scan the list with it now
-        run: gh workflow run scan-catalog.yml
+      - name: Scan the list and the open pull requests with it now
+        run: |
+          gh workflow run scan-catalog.yml
+          gh workflow run scan-contributions.yml

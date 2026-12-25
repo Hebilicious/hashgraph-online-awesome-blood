@@ -11,7 +11,7 @@ const LEVELS: [str; 3] = ["high", "medium", "low"]
 const PROFILES: [str; 4] = ["default", "public-registry", "strict-security", "first-party"]
 const PARTS: [str; 6] = ["security", "conformance", "provenance", "authority", "maintenance", "transparency"]
 const WEIGHTS: [u64; 6] = [30, 20, 15, 15, 10, 10]
-const SEVERITIES: [str; 5] = ["critical", "high", "medium", "low", "info"]
+pub const SEVERITIES: [str; 5] = ["critical", "high", "medium", "low", "info"]
 const MAX_RULES: u64 = 200
 /// Keeps the exact arithmetic of the score inside 64 bits.
 const MAX_POINTS: u64 = 200
@@ -50,7 +50,7 @@ priv fn is_known(s: str, words: [str]) -> bool {
     false
 }
 
-priv fn made_of(s: str, low: u64, high: u64, extra: str, digits_only: bool) -> bool {
+pub fn made_of(s: str, low: u64, high: u64, extra: str, digits_only: bool) -> bool {
     if s.len() < low || s.len() > high { return false }
     for i in 0..s.len() {
         let b = s.byte(i)
@@ -183,7 +183,9 @@ pub fn read_record(v: std.json.Value, commit: str) -> ScanRecord fails { BadReco
     if out.grade != grade { fail BadRecord { why: "the grade does not follow from the score" } }
     let (critical, high) = (out.counts[0], out.counts[1])
     if critical > 0 && out.gate != "blocked" { fail BadRecord { why: "a critical finding does not block" } }
-    if (high > 0 && out.gate == "clear") || (high == 0 && out.gate == "review") { fail BadRecord { why: "the gate does not follow from the findings" } }
+    // Native code next to a compiled file needs a review without a high finding.
+    let unread = out.failed.contains("NATIVE_BINARY_COMMITTED") && (out.failed.contains("FFI_SELF") || out.failed.contains("FFI_DEP"))
+    if (high > 0 && out.gate == "clear") || (high == 0 && !unread && out.gate == "review") { fail BadRecord { why: "the gate does not follow from the findings" } }
     out
 }
 

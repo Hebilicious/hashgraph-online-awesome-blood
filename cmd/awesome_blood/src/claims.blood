@@ -3,7 +3,7 @@
 namespace awesome_blood
 
 pub const CLAIM_MARKER: str = "<!-- hol-claim-notice -->"
-const CLAIM_PAGE: str = "https://hol.org/blood-lang/claim"
+pub const CLAIM_PAGE: str = "https://hol.org/blood-lang/claim"
 const CAMPAIGN: str = "utm_source=github&utm_medium=pr_comment&utm_campaign=blood_claim&utm_content=merge_notice"
 const REGISTRY_PAGE: str = "https://hol.org/registry/blood-lang"
 /// People who look after this list. They add entries for others and need no invitation.
@@ -87,7 +87,7 @@ pub fn claim_link(t: Target) -> str { "$CLAIM_PAGE?repository=${t.owner}/${t.rep
 pub fn claim_body(author: str, targets: Vec<Target>) -> str {
     let out = "$CLAIM_MARKER\n"
     let what = if targets.len() == 1 { "your Blood project has been merged and is now on awesome-blood" } else { "your Blood projects have been merged and are now on awesome-blood" }
-    out.push("🎉 Congrats @$author, $what! It joins the [HOL Blood registry]($REGISTRY_PAGE) with the next catalog update.\n\n")
+    out.push("🎉 Congrats @$author, $what! It appears in the [HOL Blood registry]($REGISTRY_PAGE) within a few minutes.\n\n")
     let named: Vec<str> = [std.text.lower(author)]
     for t in targets {
         let owner = std.text.lower(t.owner)

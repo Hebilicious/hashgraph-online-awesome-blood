@@ -9,6 +9,12 @@ fn part(id: str, earned: u64, possible: u64) -> str {
     "{\"id\":\"$id\",\"title\":\"@everyone\",\"earned\":$earned,\"possible\":$possible}"
 }
 
+fn finding(rule: str, severity: str, file: str, line: str, fix: str) -> str {
+    "{\"id\":\"x\",\"ruleId\":\"$rule\",\"severity\":\"$severity\",\"file\":\"$file\",\"line\":$line,\"message\":\"@everyone\",\"remediation\":\"$fix\",\"testCode\":null,\"suppression\":null}"
+}
+
+const WORKFLOW: str = "name: Blood scan\n\non:\n  push:\n    branches: [main]\n  pull_request:\n\njobs:\n  scan:\n    steps:\n      - uses: hashgraph-online/blood-scanner@cccccccccccccccccccccccccccccccccccccccc # action-v0.2.4\n"
+
 /// A report as the scanner writes it, with free text that must not travel further.
 fn scanner_report() -> str {
     let parts: Vec<str> = [part("security", 44, 51), part("conformance", 23, 23), part("provenance", 29, 29), part("authority", 24, 24), part("maintenance", 0, 1), part("transparency", 10, 10)]
@@ -16,8 +22,17 @@ fn scanner_report() -> str {
     out.push("\"tool\":{\"name\":\"blood-scanner\",\"version\":\"0.2.0\",\"rulesetVersion\":\"2.2.0\",\"rulesetDigest\":\"$DIGEST\",\"scoreVersion\":\"blood-scan-score.v2\",\"profile\":\"default\"},")
     out.push("\"decision\":{\"gate\":\"clear\",\"score\":85,\"grade\":\"B\",\"confidence\":\"high\",\"reasons\":[\"@everyone\"],\"dimensions\":[${std.text.join(parts, ",")}]},")
     out.push("\"severityCounts\":{\"critical\":0,\"high\":0,\"medium\":15,\"low\":7,\"info\":0},")
-    out.push("\"rules\":[{\"id\":\"README_MISSING\",\"outcome\":\"failed\",\"reason\":\"@everyone\"},{\"id\":\"FFI_SELF\",\"outcome\":\"passed\"}],")
-    out.push("\"evidence\":[{\"file\":\"@everyone\",\"message\":\"@everyone\"}],")
+    out.push("\"rules\":[{\"id\":\"README_MISSING\",\"outcome\":\"failed\",\"reason\":\"@everyone\"},{\"id\":\"TESTS_MISSING\",\"outcome\":\"failed\"},{\"id\":\"DBG_LEFTOVER\",\"outcome\":\"failed\"},{\"id\":\"FFI_SELF\",\"outcome\":\"passed\"}],")
+    let items: Vec<str> = [
+        finding("README_MISSING", "low", "README.md", "null", "Add a `README.md`."),
+        finding("TESTS_MISSING", "medium", "src/my file.blood", "12", "Add `test \\\"...\\\" { }` blocks."),
+        finding("README_MISSING", "low", "a`|[x](https://evil.test)", "1", "Add it."),
+        finding("README_MISSING", "low", "../../up", "1", "Add it."),
+        finding("README_MISSING", "@everyone", "b.blood", "1", "Add it."),
+        finding("FFI_SELF", "high", "passed.blood", "1", "Add it."),
+        finding("README_MISSING", "low", "odd.md", "3", "See https://evil.test or @everyone."),
+    ]
+    out.push("\"evidence\":[${std.text.join(items, ",")}],")
     out.push("\"coverage\":{\"complete\":true,\"filesSeen\":100,\"filesChecked\":100},")
     out.push("\"integrity\":{\"scannedAt\":\"2026-12-24T15:08:43Z\",\"expiresAt\":\"2027-01-23T15:08:43Z\",\"resultHash\":\"$DIGEST\"}}")
     out
@@ -44,7 +59,12 @@ fn good_record() -> ScanRecord fails { BadRecord } {
 
 fn scans_of(rows: Vec<ProjectScan>) -> str { pull_scans_report("t", [PullScan { number: 7, head_sha: HEAD, projects: rows.clone(), left_out: 0 }]) }
 
-fn scanned() -> ProjectScan fails { BadRecord } { ProjectScan { target: Target { owner: "example", repo: "one" }, state: .Scanned, record: .Some(good_record()?) } }
+fn scanned() -> ProjectScan fails { BadRecord } { 
+    let v = try { std.json.Value.parse(scanner_report())? } catch { _ => fail BadRecord { why: "the test report is not JSON" } }
+    let record = good_record()?
+    let findings = read_findings(value_at(v, "evidence"), record.failed)
+    ProjectScan { target: Target { owner: "example", repo: "one" }, state: .Scanned, record: .Some(record), findings, branch: "trunk/v2" }
+}
 
 fn is_bad_report(body: str) -> bool { (try read_pull_scans(body)) is .Err(_) }
 
@@ -105,12 +125,90 @@ test "a partial scan shows no score and a blocked one shows 0" {
     assert score_from("clear", [(0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]) == Option.None
 }
 
+fn pull_of(projects: Vec<ProjectScan>, left_out: u64) -> PullScan { PullScan { number: 7, head_sha: HEAD, projects: projects.clone(), left_out } }
+
 test "the comment shows the result and nothing else" {
     let missing = ProjectScan { target: Target { owner: "a", repo: "gone" }, state: .NotCloned, record: .None }
-    let said = scan_comment(PullScan { number: 7, head_sha: HEAD, projects: [scanned()?, missing.clone()], left_out: 2 }, RUN)
+    let said = scan_comment(pull_of([scanned()?, missing.clone()], 2), WORKFLOW, RUN)
     assert said.contains("| [`example/one`](https://github.com/example/one/tree/$COMMIT) | `ccccccc` | 85/100 (B) | clear | All 100 files |")
-    assert said.contains("The repository could not be read.") && said.contains("`README_MISSING`") && said.contains("2 more project(s) were not scanned")
-    assert !said.contains("@everyone") && !said.contains("evil.test")
+    assert said.contains("The repository could not be read.") && said.contains("Project scan not complete") && said.contains("2 more project(s) were not scanned")
+    for bad in ["@everyone", "evil.test", "../", "passed.blood", "b.blood"] { assert !said.contains(bad) }
+}
+
+test "the comment says where each finding is and how to fix it" {
+    let said = scan_comment(pull_of([scanned()?], 0), WORKFLOW, RUN)
+    let page = "https://github.com/hashgraph-online/blood-scanner/blob/main/docs/rules.md"
+    let worst = "| medium | [`TESTS_MISSING`]($page#tests_missing) | [`src/my file.blood:12`](https://github.com/example/one/blob/$COMMIT/src/my%20file.blood#L12) | Add `test \"...\" { }` blocks. |\n"
+    let light = "| low | [`README_MISSING`]($page#readme_missing) | `README.md`<br>[`odd.md:3`](https://github.com/example/one/blob/$COMMIT/odd.md?plain=1#L3) | Add a `README.md`. |\n"
+    assert said.contains("$worst$light")
+    assert said.contains("Other checks that did not pass: [`DBG_LEFTOVER`]($page#dbg_leftover).")
+    assert said.contains("./blood-scanner scan .") && said.contains("`blood-scanner` 0.2.0")
+}
+
+test "advice that is not plain is not repeated and a possible key is not pointed at" {
+    let p = scanned()?
+    assert p.findings.len() == 3 && p.findings[2].fix.is_empty()
+    for f in mut p.findings { f.rule = "HARDCODED_SECRET" }
+    p.findings.swap(0, 2)
+    let said = scan_comment(pull_of([p], 0), WORKFLOW, RUN)
+    assert said.contains("| Run the scan to see where. | See the check. |") && said.contains("at most $MAX_PLACES places") && !said.contains("odd.md")
+}
+
+test "native code next to a compiled file is a valid review" {
+    let body = std.text.replace(scanner_report(), "TESTS_MISSING", "NATIVE_BINARY_COMMITTED")
+    let native = std.text.replace(body, "DBG_LEFTOVER", "FFI_DEP")
+    for (text, fine) in [(native, true), (body, false)] {
+        let changed = std.text.replace(std.text.replace(std.text.replace(text, "\"gate\":\"clear\"", "\"gate\":\"review\""), "\"score\":85", "\"score\":69"), "\"grade\":\"B\"", "\"grade\":\"D\"")
+        let read = try { read_record(std.json.Value.parse(changed)?, COMMIT)?; true } catch { _ => false }
+        assert read == fine
+    }
+}
+
+test "the comment offers the workflow once and only when it is exact" {
+    let said = scan_comment(pull_of([scanned()?], 0), WORKFLOW, RUN)
+    assert said.contains("https://github.com/example/one/new/trunk/v2?filename=.github/workflows/blood-scan.yml&value=name%3A%20Blood%20scan%0A")
+    assert said.contains("branches%3A%20%5B%22trunk%2Fv2%22%5D%0A") && said.contains(COMMIT)
+    let has = scanned()?
+    has.has_workflow = true
+    let unnamed = scanned()?
+    unnamed.branch = "a..b"
+    for said in [scan_comment(pull_of([has], 0), WORKFLOW, RUN), scan_comment(pull_of([unnamed], 0), WORKFLOW, RUN), scan_comment(pull_of([scanned()?], 0), "", RUN)] { assert !said.contains("Add the scanner") && said.contains("Run the scan yourself") }
+    assert checked_workflow(WORKFLOW) == WORKFLOW
+    for pair in [(COMMIT, "main"), (" # action-v0.2.4", ""), ("0.2.4", "0.2.4 x"), ("blood-scanner@", "blood-scan@"), ("[main]", "[x]")] {
+        assert checked_workflow(std.text.replace(WORKFLOW, pair.0, pair.1)).is_empty()
+    }
+    assert in_query("a b/é&=\n") == "a%20b%2F%C3%A9%26%3D%0A"
+}
+
+test "the comment ends with the steps after the merge" {
+    let said = scan_comment(pull_of([scanned()?], 0), WORKFLOW, RUN)
+    assert said.contains("https://hol.org/blood-lang/claim?repository=example/one&utm_source=github&utm_medium=pr_comment&utm_campaign=agent_handoff&utm_content=pr_open")
+    assert said.contains("**After the merge**") && said.contains("pass this to your user")
+    let none = scan_comment(pull_of([], 0), WORKFLOW, RUN)
+    assert !none.contains("pass this to your user") && !none.contains("Add the scanner")
+}
+
+test "a comment for many projects still fits" {
+    let many: Vec<ProjectScan> = []
+    for _ in 0..MAX_PULL_SCANS {
+        let p = scanned()?
+        p.findings = []
+        for i in 0..40 {
+            let long = "src/${std.text.repeat("d", 200)}${i}.blood"
+            p.findings.push(Finding { rule: "RULE_${i}", severity: "low", file: long, line: 9, fix: "" })
+        }
+        many.push(p)
+    }
+    let said = scan_comment(pull_of(many, 0), WORKFLOW, RUN)
+    assert said.len() < 65_000 && said.contains("do not fit here") && said.contains("Workflow run")
+}
+
+test "the workflow in this repository is exact" {
+    let body = provide { std.sys.Host } { std.sys.Fs.read_text(WORKFLOW_FILE)? }
+    assert checked_workflow(body) == body
+    let pin = provide { std.sys.Host } { std.sys.Fs.read_text(".github/actions/blood-scanner/scanner-release.json")? }
+    let version = text_at(std.json.Value.parse(pin)?, "version") ?? ""
+    assert body.contains(" # action-v$version\n")
 }
 
 fn state(projects: Vec<ProjectScan>, left_out: u64) -> str {
@@ -166,7 +264,9 @@ layer FakeTools(how: str): std.sys.Process {
         let body = if cmd.program == "git" && line.contains(" clone ") {
             if how == "gone" || !line.contains("--no-recurse-submodules -- https://github.com/example/one.git /work/project-1") { return no }
             ""
-        } else if cmd.program == "git" { if how == "headless" { "oops\n" } else { "$COMMIT\n" } }
+        } else if cmd.program == "git" && line.contains(" rev-parse ") { if how == "headless" { "oops\n" } else { "$COMMIT\n" } }
+        else if cmd.program == "git" && line == "-C /work/project-1 symbolic-ref --short HEAD" { "trunk\n" }
+        else if cmd.program == "git" && line.contains(" grep --cached ") { ".github/workflows/scan.yml\n" }
         else if cmd.program == "/scanner" && line.starts_with("scan /work/project-1 --format json ") && line.ends_with("--commit $COMMIT") {
             if how == "crash" { return no }
             if how == "noise" { "{}" } else { scanner_report() }
@@ -193,6 +293,7 @@ fn scan_with(how: str, token: str) -> (u8, str) {
 test "projects are scanned only without a token" {
     let (code, text) = scan_with("", "")
     assert code == 0 && text.contains("example/one at ccccccc: clear, 85/100") && text.contains(COMMIT)
+    assert text.contains("\"branch\": \"trunk\"") && text.contains("\"has_workflow\": true") && text.contains("src/my file.blood")
     let (refused, why) = scan_with("", SECRET)
     assert refused == 1 && why.contains("no GitHub token") && !why.contains(COMMIT)
 }

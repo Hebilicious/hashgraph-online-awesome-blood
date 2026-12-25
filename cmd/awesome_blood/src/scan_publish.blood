@@ -4,9 +4,8 @@
 namespace awesome_blood
 
 const SCAN_CONTEXT: str = "Blood Contribution Scan"
-const SCAN_MARKER: str = "<!-- awesome-blood-project-scan -->"
-const RULES_PAGE: str = "https://github.com/hashgraph-online/blood-scanner/blob/main/docs/rules.md"
-const MAX_RULES_SHOWN: u64 = 20
+/// The workflow offered to projects. update-scanner.yml keeps its scanner current.
+const WORKFLOW_FILE: str = ".github/actions/blood-scanner/blood-scan.yml"
 
 pub fn read_projects(v: std.json.Value) -> Vec<ProjectScan> fails { Unread } {
     let .Some(items) = items_of(v) else { fail Unread { why: "the scan report has no list of projects" } }
@@ -21,7 +20,9 @@ pub fn read_projects(v: std.json.Value) -> Vec<ProjectScan> fails { Unread } {
         if state == "scanned" {
             let commit = text_at(value_at(inner, "input"), "commit") ?? ""
             let record = try { read_record(inner, commit)? } catch { BadRecord { why } => fail Unread { why: "the scan of $owner/$repo was refused: $why" } }
-            out.push(ProjectScan { target: named[0].clone(), state: .Scanned, record: .Some(record) })
+            let findings = read_findings(value_at(item, "findings"), record.failed)
+            let has_workflow = value_at(item, "has_workflow").as_bool() ?? false
+            out.push(ProjectScan { target: named[0].clone(), state: .Scanned, record: .Some(record), findings, branch: text_at(item, "branch") ?? "", has_workflow })
         } else if (state == "not-cloned" || state == "not-scanned") && inner.is_null() {
             out.push(ProjectScan { target: named[0].clone(), state: if state == "not-cloned" { ScanState.NotCloned } else { ScanState.NotScanned }, record: .None })
         } else { fail Unread { why: "the scan report has an invalid project state" } }
@@ -46,38 +47,6 @@ pub fn read_pull_scans(body: str) -> Vec<PullScan> fails { Unread } {
     out
 }
 
-priv fn table_row(p: ProjectScan) -> str {
-    let name = "${p.target.owner}/${p.target.repo}"
-    let .Some(r) = p.record else {
-        let why = if p.state == ScanState.NotCloned { "The repository could not be read." } else { "The scan did not finish." }
-        return "| [`$name`](https://github.com/$name) | | No score | unknown | $why |\n"
-    }
-    let score = if r.score is .Some(n) { if r.grade.is_empty() { "$n/100" } else { "$n/100 (${r.grade})" } } else { "No score" }
-    let files = if r.complete { "All ${r.files_seen} files" } else { "Partial scan: ${r.files_checked} of ${r.files_seen} files" }
-    "| [`$name`](https://github.com/$name/tree/${r.commit}) | `${r.commit[..7]}` | $score | ${r.gate} | $files |\n"
-}
-
-pub fn scan_comment(p: PullScan, run_url: str) -> str {
-    let out = "$SCAN_MARKER\n### Project scan\n\n"
-    if p.projects.is_empty() { out.push("This pull request no longer adds or changes a GitHub project.\n\n") } else {
-        out.push("| Project | Commit | Score | Gate | Coverage |\n|---|---|---|---|---|\n")
-        for row in p.projects { out.push(table_row(row)) }
-        out.push("\n")
-    }
-    for row in p.projects {
-        let .Some(r) = row.record else { continue }
-        if r.failed.is_empty() { continue }
-        let names: Vec<str> = []
-        for id in r.failed { if names.len() < MAX_RULES_SHOWN { names.push("`$id`") } }
-        let more = if r.failed.len() > names.len() { " and ${r.failed.len() - names.len()} more" } else { "" }
-        out.push("Checks that `${row.target.owner}/${row.target.repo}` did not pass: ${std.text.join(names, ", ")}$more.\n\n")
-    }
-    if p.left_out > 0 { out.push("${p.left_out} more project(s) were not scanned. One pull request gets at most $MAX_PULL_SCANS scans.\n\n") }
-    out.push("The scan reads files as text and never runs them. This check passes when every project was scanned completely. The score is advice for reviewers and does not decide whether a project is listed. ")
-    out.push("See [what each check means]($RULES_PAGE) and the [workflow run]($run_url).")
-    out
-}
-
 /// The status fails when a project was not scanned completely. The score never decides it.
 pub fn scan_status(p: PullScan) -> (str, str) {
     let total = p.projects.len() + p.left_out
@@ -87,11 +56,11 @@ pub fn scan_status(p: PullScan) -> (str, str) {
     (if whole == total { "success" } else { "failure" }, "$whole of $total project(s) scanned completely. The score is advice.")
 }
 
-priv fn publish_scan(repository: str, p: PullScan, run_url: str, dry_run: bool) needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { NoAnswer } {
+priv fn publish_scan(repository: str, p: PullScan, workflow: str, run_url: str, dry_run: bool) needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { NoAnswer } {
     if !is_current(repository, p.number, p.head_sha)? { return }
     let (state, words) = scan_status(p)
     put_status(repository, p.number, p.head_sha, SCAN_CONTEXT, state, words, run_url, dry_run)?
-    put_comment(repository, p.number, SCAN_MARKER, "scan", scan_comment(p, run_url), p.projects.is_empty(), dry_run)?
+    put_comment(repository, p.number, SCAN_MARKER, "scan", scan_comment(p, workflow, run_url), p.projects.is_empty(), dry_run)?
 }
 
 pub fn projects_publish(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env } fails { Usage, Unread } {
@@ -118,9 +87,12 @@ pub fn projects_publish(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
             return 1
         },
     }
+    // Without a usable file the comment only loses the part that offers it.
+    let workflow = checked_workflow(try { std.sys.Fs.read_text(WORKFLOW_FILE)? } catch { _ => "" })
+    if workflow.is_empty() { say_error("$WORKFLOW_FILE is missing or does not name one exact scanner") }
     let failures: u64 = 0
     for p in pulls {
-        try { publish_scan(repository, p, run_url, dry_run)? } catch {
+        try { publish_scan(repository, p, workflow, run_url, dry_run)? } catch {
             NoAnswer { why } => {
                 failures += 1
                 say_error("ERROR: could not publish the scan of PR #${p.number}: $why")

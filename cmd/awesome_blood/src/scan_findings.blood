@@ -1,0 +1,69 @@
+/// The findings of a project scan, for the comment on a pull request. A finding keeps its rule,
+/// its severity, its place and the scanner's own advice. The scanner's message can quote the
+/// project, so it stays behind. Every field is checked again when the comment is written.
+namespace awesome_blood
+
+/// Places kept for one check. The rest are easy to find with the scanner.
+pub const MAX_PLACES: u64 = 3
+/// Items read from one report. A report with more still gives its worst findings among these.
+const MAX_FINDINGS_READ: u64 = 5000
+const MAX_LINE: u64 = 10_000_000
+
+pub struct Finding {
+    pub rule: str,
+    pub severity: str,
+    pub file: str,
+    /// 0 when the finding is about the whole file, or about a file that is missing.
+    pub line: u64,
+    /// What to do. Empty when the advice is not plain enough to repeat.
+    pub fix: str,
+}
+
+/// A path inside the project that is safe in a link and in a table.
+pub fn is_plain_path(s: str) -> bool {
+    if s.is_empty() || s.len() > 240 || s.starts_with("/") || s.starts_with("-") || s.starts_with(" ") || s.ends_with(" ") || s.contains("//") { return false }
+    for piece in s.split("/") { if piece == ".." || piece == "." { return false } }
+    made_of(s, 1, 240, "_./+- ", false)
+}
+
+/// One sentence of advice: words, code marks and simple punctuation, and no address.
+priv fn is_advice(s: str) -> bool { !s.contains("//") && !s.contains("](") && made_of(s, 1, 200, " .,:'/*_-\"`\\{}()", false) }
+
+/// The findings in a list from a scanner report, worst first. An item that cannot be shown
+/// safely is left out. The rules that failed are listed apart from this.
+pub fn read_findings(list: std.json.Value, failed: Vec<str>) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    let .Some(items) = items_of(list) else { return out }
+    for severity in SEVERITIES {
+        let seen: u64 = 0
+        for item in items {
+            if seen == MAX_FINDINGS_READ { break }
+            seen += 1
+            if text_at(item, "severity") != Option.Some(severity.clone()) { continue }
+            let (rule, file) = (text_at(item, "ruleId") ?? "", text_at(item, "file") ?? "")
+            // Findings in test code cost nothing, so they are not worth a reader's time here.
+            if !failed.contains(rule) || !is_plain_path(file) || text_at(item, "testCode") is .Some(_) { continue }
+            let places: u64 = 0
+            for f in out { if f.rule == rule { places += 1 } }
+            if places == MAX_PLACES { continue }
+            let line = number_at(item, "line") ?? 0
+            let fix = text_at(item, "remediation") ?? ""
+            out.push(Finding { rule, severity: severity.clone(), file, line: if line > MAX_LINE { 0 } else { line }, fix: if is_advice(fix) { fix } else { "" } })
+        }
+    }
+    out
+}
+
+pub fn findings_json(list: Vec<Finding>) -> Json {
+    let out: Vec<Json> = []
+    for f in list {
+        out.push(Json.Object([
+            ("ruleId", text(f.rule)),
+            ("severity", text(f.severity)),
+            ("file", text(f.file)),
+            ("line", Json.Int(f.line)),
+            ("remediation", text(f.fix)),
+        ]))
+    }
+    Json.List(out)
+}

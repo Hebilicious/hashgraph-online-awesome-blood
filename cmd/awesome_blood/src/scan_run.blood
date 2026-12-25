@@ -32,6 +32,12 @@ pub struct ProjectScan {
     pub state: ScanState,
     /// Set exactly when the state is `Scanned`.
     pub record: Option<ScanRecord>,
+    /// The worst findings, for the comment on a pull request.
+    pub findings: Vec<Finding> = [],
+    /// The default branch. Empty when Git did not name one.
+    pub branch: str = "",
+    /// True when a workflow of the project already names the scanner.
+    pub has_workflow: bool = false,
 }
 
 pub struct PullScan {
@@ -84,7 +90,12 @@ pub fn scan_project(target: Target, scanner: str, into: str) -> ProjectScan need
     if report.len() > MAX_REPORT_BYTES { return failed }
     let v = try { std.json.Value.parse(report)? } catch { _ => return failed }
     let record = try { read_record(v, commit)? } catch { BadRecord { .. } => return failed }
-    ProjectScan { target: target.clone(), state: .Scanned, record: .Some(record) }
+    let findings = read_findings(value_at(v, "evidence"), record.failed)
+    let named = alone("git", ["-C", into.clone(), "symbolic-ref", "--short", "HEAD"], CLONE_LIMIT_NS, [0]) ?? ""
+    let branch = std.text.trim(named).clone()
+    // Read from Git's index, which follows no link out of the project. 1 means no match.
+    let uses = alone("git", ["-C", into.clone(), "grep", "--cached", "-l", "-F", "hashgraph-online/blood-scanner@", "--", ".github/workflows"], CLONE_LIMIT_NS, [0, 1]) ?? ""
+    ProjectScan { target: target.clone(), state: .Scanned, record: .Some(record), findings, branch: if is_git_ref(branch) { branch } else { "" }, has_workflow: !uses.is_empty() }
 }
 
 pub fn projects_json(rows: Vec<ProjectScan>) -> Json {
@@ -95,6 +106,9 @@ pub fn projects_json(rows: Vec<ProjectScan>) -> Json {
             ("repo", text(r.target.repo)),
             ("state", text(r.state.label())),
             ("report", if r.record is .Some(found) { record_json(found) } else { Json.Null }),
+            ("branch", text(r.branch)),
+            ("has_workflow", Json.Bool(r.has_workflow)),
+            ("findings", findings_json(r.findings)),
         ]))
     }
     Json.List(out)
